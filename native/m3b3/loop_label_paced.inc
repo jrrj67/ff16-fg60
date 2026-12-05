@@ -207,6 +207,7 @@ __attribute__((target("avx2"))) static void px_in_fused(void *stage, void *frame
     __m256i *st = (__m256i *)stage;
     __m256i *d = (__m256i *)frame8;
     const size_t n = bytes / 32;
+    const bool aligned = ((uintptr_t)frame8 & 31) == 0;
     for (size_t i = 0; i < n; i++)
     {
         const __m256i v = _mm256_load_si256(s + i);
@@ -217,7 +218,10 @@ __attribute__((target("avx2"))) static void px_in_fused(void *stage, void *frame
         const __m256i a = _mm256_mullo_epi32(_mm256_srli_epi32(v, 30), a85);
         const __m256i o = _mm256_or_si256(_mm256_or_si256(r, _mm256_slli_epi32(g, 8)),
                                           _mm256_or_si256(_mm256_slli_epi32(b, 16), _mm256_slli_epi32(a, 24)));
-        _mm256_storeu_si256(d + i, o);
+        if (aligned)
+            _mm256_stream_si256(d + i, o);
+        else
+            _mm256_storeu_si256(d + i, o);
     }
     _mm_sfence();
 }
@@ -284,16 +288,22 @@ static void do_frame(const label_slot &f, bool generate)
     {
         if (px10_on())
         {
-            px_in_fused(g_real10, frame, src, (size_t)g_buf_bytes); /* the 10-bit original kept + LSFG's 8-bit copy */
+            /* the 10-bit original kept + LSFG's 8-bit copy; streamed (nothing cached to flush) when aligned */
+            px_in_fused(g_real10, frame, src, (size_t)g_buf_bytes);
+            if (((uintptr_t)frame & 31) != 0)
+                ps5vk_flush_cpu_cache(frame, (size_t)g_buf_bytes);
         }
         else
+        {
             memcpy(frame, src, (size_t)g_buf_bytes);
-        ps5vk_flush_cpu_cache(frame, (size_t)g_buf_bytes);
+            ps5vk_flush_cpu_cache(frame, (size_t)g_buf_bytes);
+        }
     }
     const uint64_t t1 = tsc();
 
     /* 2. the chain */
     bool made = false;
+    bool chain_submitted = false, real_copied = false;
     if (generate)
     {
         VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -307,18 +317,28 @@ static void do_frame(const label_slot &f, bool generate)
                 stop_loop("vkEndCommandBuffer failed");
                 made = false;
             }
-            else if (!submit_wait(g_cmd, "chain"))
-                made = false;
+            else
+            {
+                /* FF16: submit only; the real frame's copy below runs on the CPU while the GPU works */
+                VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
+                si.commandBufferCount = 1;
+                si.pCommandBuffers = &g_cmd;
+                const VkResult r = vkQueueSubmit(g_queue, 1, &si, VK_NULL_HANDLE);
+                if (r != VK_SUCCESS)
+                {
+                    g_last_submit_rc = (int64_t)r;
+                    stop_loop("vkQueueSubmit failed (chain)");
+                    made = false;
+                }
+                else
+                    chain_submitted = true;
+            }
         }
         else
             stop_loop("command buffer reset/begin failed");
     }
     else
         g_real_only++;
-    const uint64_t t2 = tsc();
-    if (made)
-        g_generated++;
-
     /* 3. present: generated then real, from one of two pairs of our display buffers (the pair a frame
      * uses was last on screen two frames ago). Both carry the game's flipArg (runs 223919+ flipped
      * generated frames with it without trouble); the real one is what the game's flip events count. */
@@ -341,6 +361,21 @@ static void do_frame(const label_slot &f, bool generate)
                 g_guard_timeouts++;
         }
     }
+    /* FF16: the real frame (10-bit staging copy) into its buffer while the chain runs on the GPU */
+    if (generate && frame && px10_on())
+    {
+        px_stream_copy((void *)(uintptr_t)g_our_bufs[real_index], g_real10, (size_t)g_buf_bytes);
+        real_copied = true;
+    }
+    if (chain_submitted && vkQueueWaitIdle(g_queue) != VK_SUCCESS)
+    {
+        stop_loop("vkQueueWaitIdle failed (chain)");
+        made = false;
+    }
+    const uint64_t t2 = tsc();
+    if (made)
+        g_generated++;
+
     if (made)
     {
         void *out = g_present_mapped ? g_present_mapped : g_backend->OutputMapped();
@@ -364,7 +399,9 @@ static void do_frame(const label_slot &f, bool generate)
     const void *real = generate && frame ? (px10_on() ? (const void *)g_real10 : (const void *)frame) : src;
     if (real)
     {
-        if (px10_on() && real == g_real10)
+        if (real_copied)
+            ; /* already in its buffer (copied while the chain ran) */
+        else if (px10_on() && real == g_real10)
             px_stream_copy((void *)(uintptr_t)g_our_bufs[real_index], real, (size_t)g_buf_bytes);
         else
             memcpy((void *)(uintptr_t)g_our_bufs[real_index], real, (size_t)g_buf_bytes);
