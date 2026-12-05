@@ -733,11 +733,30 @@ int main(void) {
         return 1;
     }
 #if ONE_CONTROL
-    out("CONTROL BUILD: the game reached its world with the launch hook in and none of our memory taken. Watching it "
-        "for 60 s more; nothing is loaded.\n");
-    for (int i = 0; i < 60 * 40 && proc_stopped(pid) >= 0; i++) {
-        sleep_ms(25);
-        poll_alloc_log(pid, base);
+    out("CONTROL BUILD: the game reached its world with the launch hook in and none of our memory taken. Watching its "
+        "physical-memory pool until it closes (up to 3 h); nothing is loaded.\n");
+    {
+        /* FF16: the game's own GPU pool counters (the "PhysicalMemory %.2f / %.2f MiB" debug line reads these) */
+        uint64_t pm[2] = {0, 0}, peak = 0, last_peak = 0;
+        if (rd(pid, base + 0x24478d8u, pm, sizeof(pm)) == 0)
+            out("physmem at world: used %lu MiB of %lu MiB (free %ld MiB)\n", (unsigned long)(pm[0] >> 20),
+                (unsigned long)(pm[1] >> 20), (long)((int64_t)(pm[1] - pm[0]) >> 20));
+        for (int i = 0; i < 3 * 3600 * 4 && proc_stopped(pid) >= 0; i++) {
+            sleep_ms(250);
+            poll_alloc_log(pid, base);
+            if (rd(pid, base + 0x24478d8u, pm, sizeof(pm)) != 0)
+                continue;
+            if (pm[0] > peak)
+                peak = pm[0];
+            if (i % (4 * 30) == 4 * 30 - 1 || (peak > last_peak + (64ull << 20))) {
+                out("physmem t=%ds: used %lu MiB, peak %lu MiB, pool %lu MiB, headroom at peak %ld MiB\n",
+                    (i + 1) / 4, (unsigned long)(pm[0] >> 20), (unsigned long)(peak >> 20),
+                    (unsigned long)(pm[1] >> 20), (long)((int64_t)(pm[1] - peak) >> 20));
+                last_peak = peak;
+            }
+        }
+        out("physmem final: peak %lu MiB of pool %lu MiB (headroom %ld MiB)\n", (unsigned long)(peak >> 20),
+            (unsigned long)(pm[1] >> 20), (long)((int64_t)(pm[1] - peak) >> 20));
     }
     out("control: the game is %s\nps5-fg: done\n", proc_stopped(pid) >= 0 ? "still running" : "gone");
     return 0;
