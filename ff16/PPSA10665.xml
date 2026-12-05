@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Patch>
+    <TitleID>
+        <ID>PPSA10665</ID>
+    </TitleID>
+    <!--
+        FINAL FANTASY XVI 01.003.004 (eboot.bin sha256 caa6ae1d1475e613a84372c7bf3d1d3a135868fbe0785fda2500115128cb9e62)
+        Use with the in-game PERFORMANCE mode. Locks the dynamic resolution scale
+        (10-100% of the output) by replacing the DRS min/max loads. Enable only ONE resolution option.
+        The "Frame generation" option can be enabled together with one of them.
+    -->
+    <Metadata Title="FINAL FANTASY XVI"
+              Name="Performance mode: 1440p fixo 60 fps"
+              Note="Use with the in-game PERFORMANCE mode only. Locks the dynamic resolution scale at 67% of the 4K output (1440p)."
+              Author="Claude"
+              PatchVer="1.0"
+              AppVer="01.003.004"
+              AppElf="eboot.bin">
+        <PatchList>
+            <!-- VA 0x0100A7AD / 0x0100A98B: DRS max [r9+0x21] and min [r9+0x20] -> 67 -->
+            <Line Type="mask" Address="41 0F B6 51 21 41 0F B6 41 20 39 D1" Value="BA43000000B843000000"/>
+            <Line Type="mask" Address="41 0F B6 51 21 41 0F B6 71 20 39 D1" Value="BA43000000BE43000000"/>
+        </PatchList>
+    </Metadata>
+    <Metadata Title="FINAL FANTASY XVI"
+              Name="Performance mode: 1080p fixo 60 fps"
+              Note="Use with the in-game PERFORMANCE mode only. Locks the dynamic resolution scale at 50% of the 4K output (1080p)."
+              Author="Claude"
+              PatchVer="1.0"
+              AppVer="01.003.004"
+              AppElf="eboot.bin">
+        <PatchList>
+            <!-- VA 0x0100A7AD / 0x0100A98B: DRS max [r9+0x21] and min [r9+0x20] -> 50 -->
+            <Line Type="mask" Address="41 0F B6 51 21 41 0F B6 41 20 39 D1" Value="BA32000000B832000000"/>
+            <Line Type="mask" Address="41 0F B6 51 21 41 0F B6 71 20 39 D1" Value="BA32000000BE32000000"/>
+        </PatchList>
+    </Metadata>
+    <Metadata Title="FINAL FANTASY XVI"
+              Name="Quality mode: 1080p fixo 60 fps"
+              Note="Use with the in-game QUALITY mode only. Removes the 30 fps cap (vsync interval 1) and locks the dynamic resolution scale at 50% of the 4K output (1080p)."
+              Author="Claude"
+              PatchVer="1.0"
+              AppVer="01.003.004"
+              AppElf="eboot.bin">
+        <PatchList>
+            <Line Type="mask" Address="48 85 DB 74 0C 41 8B 76 24 48 89 DF E8" Offset="5" Value="6A015E90"/>
+            <Line Type="mask" Address="48 8B 05 ?? ?? ?? ?? 8B 50 24 48 8B 40 38 48 8B 80 98 00 00 00" Offset="7" Value="6A015A"/>
+            <Line Type="mask" Address="8B 40 24 83 C0 FE 83 F8 03 8D 44 80 0A" Value="6A0158"/>
+            <Line Type="mask" Address="41 0F B6 51 21 41 0F B6 41 20 39 D1" Value="BA32000000B832000000"/>
+            <Line Type="mask" Address="41 0F B6 51 21 41 0F B6 71 20 39 D1" Value="BA32000000BE32000000"/>
+        </PatchList>
+    </Metadata>
+    <Metadata Title="FINAL FANTASY XVI"
+              Name="Frame generation: liberar 2 GiB de memoria"
+              Note="Obrigatorio para o frame generation (ps5-fg). Use com o modo QUALIDADE original, sem opcao de resolucao. O jogo reserva toda a memoria livre no boot; isto deixa ~2 GiB de fora para o FG."
+              Author="Claude"
+              PatchVer="1.0"
+              AppVer="01.003.004"
+              AppElf="eboot.bin">
+        <PatchList>
+            <!-- VA 0x00F635CD: pool = (largest free run &amp; ~2MiB) - 0x7FE00000, then the same AllocateDirectMemory-style call (push 1/pop r8 frees room; the cmovs fallback is dropped) -->
+            <Line Type="mask" Address="49 C7 C4 00 00 E0 FF 4C 23 23 85 C0 4C 8D 4D C8 B9 00 00 20 00 4C 89 F6 41 B8 01 00 00 00 4D 0F 48 E7 31 FF 4C 89 E2" Value="49C7C40000E0FF4C23234981EC0000E07F4C8D4DC8B9000020004C89F66A01415831FF4C89E290"/>
+        </PatchList>
+    </Metadata>
+    <Metadata Title="FINAL FANTASY XVI"
+              Name="Quality + FG: teto 1800p (83%)"
+              Note="Para o frame generation no modo QUALIDADE. So limita o TETO da resolucao dinamica em 83% de 4K (o minimo do jogo continua), para sobrar GPU para o LSFG nas cenas pesadas. Use junto com a opcao Frame generation."
+              Author="Claude"
+              PatchVer="1.0"
+              AppVer="01.003.004"
+              AppElf="eboot.bin">
+        <PatchList>
+            <!-- VA 0x0100A7AD / 0x0100A98B: only the DRS max load [r9+0x21] -> 83 -->
+            <Line Type="mask" Address="41 0F B6 51 21 41 0F B6 41 20 39 D1" Value="BA53000000"/>
+            <Line Type="mask" Address="41 0F B6 51 21 41 0F B6 71 20 39 D1" Value="BA53000000"/>
+        </PatchList>
+    </Metadata>
+    <Metadata Title="FINAL FANTASY XVI"
+              Name="Quality + FG: teto 1620p (75%)"
+              Note="Para o frame generation no modo QUALIDADE. So limita o TETO da resolucao dinamica em 75% de 4K (o minimo do jogo continua), para sobrar GPU para o LSFG nas cenas pesadas. Use junto com a opcao Frame generation."
+              Author="Claude"
+              PatchVer="1.0"
+              AppVer="01.003.004"
+              AppElf="eboot.bin">
+        <PatchList>
+            <!-- VA 0x0100A7AD / 0x0100A98B: only the DRS max load [r9+0x21] -> 75 -->
+            <Line Type="mask" Address="41 0F B6 51 21 41 0F B6 41 20 39 D1" Value="BA4B000000"/>
+            <Line Type="mask" Address="41 0F B6 51 21 41 0F B6 71 20 39 D1" Value="BA4B000000"/>
+        </PatchList>
+    </Metadata>
+</Patch>

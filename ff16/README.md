@@ -1,0 +1,67 @@
+# FINAL FANTASY XVI a 60 fps no PS5 Pro (v1)
+
+Frame generation LSFG para FINAL FANTASY XVI. O jogo roda no modo Qualidade a 30 fps reais e o LSFG gera os quadros intermediários até 60 fps.
+
+Esta versão é um port do [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) (GPL-3.0) feito especificamente para este jogo.
+
+## Requisitos
+
+| Item | Versão testada |
+|---|---|
+| Console | PS5 Pro com jailbreak |
+| Firmware | 13.60 |
+| Jogo | PPSA10665, v01.003.004 |
+| TV | 60 Hz, sem VRR, HDR desligado no sistema |
+| PS Patch System | [illusionyy/ps-patch-system](https://github.com/illusionyy/ps-patch-system) |
+| Lossless Scaling | Sua própria cópia do `Lossless.dll` (3.2.2.0) em `/data/ps5-lsfg/` |
+
+O `Lossless.dll` não vem neste repositório nem no ELF. Ele é de um software pago, então copie o seu.
+
+## Instalação
+
+1. Copie `PPSA10665.xml` para a pasta de patches do PS Patch System.
+2. Ative estes dois patches e deixe os outros desligados:
+   - **Frame generation: liberar 2 GiB de memoria**
+   - **Quality + FG: teto 1620p (75%)**
+3. No jogo, escolha o modo **Qualidade**.
+4. Envie `ff16-fg-60.elf` (está na release) pelo seu loader de payload antes de abrir o jogo.
+
+## O que cada patch faz
+
+| Patch | Efeito |
+|---|---|
+| Frame generation: liberar 2 GiB de memoria | Diminui o pool de memória que o jogo reserva no boot, para sobrar espaço para o driver Vulkan e as texturas do LSFG. |
+| Quality + FG: teto 1620p (75%) | Limita só o teto da resolução dinâmica do modo Qualidade. Isso dá à GPU a folga de que o LSFG precisa ao andar. Foi a opção mais estável nos testes. |
+| Quality + FG: teto 1800p (83%) | Teto mais alto. Fica mais nítido, mas pode oscilar em cenas pesadas. |
+| Performance 1440p / 1080p fixo, Quality 1080p fixo 60 | Patches de resolução fixa sem frame generation, da primeira fase do projeto. |
+
+## Como funciona
+
+- O payload engancha `sceAgcDcbSetFlip` e `RegisterBuffers2` do jogo e registra buffers próprios de 4K para os quadros gerados.
+- Os buffers do jogo são 2:10:10:10, mesmo em SDR. A CPU converte para 8 bits antes do LSFG e devolve o resultado em 10 bits.
+- A estimativa de movimento do LSFG roda em 0,5 de escala (`G6_FLOW_SCALE`) para caber no orçamento de 16,6 ms.
+- Os logs ficam em `/data/ps5-framegen-logs/` (`ps5-lsfg-run.txt` e `ps5-drv-err.txt`).
+
+O código específico deste port está em `native/m3b3/lsfg_test.cpp`, `native/m3b3/loop_label_paced.inc` e `native/one/`.
+
+## Build
+
+```sh
+. toolchain/env.sh
+G6_MULTIGEN=0 G6_INLINE=0 G6_MVFG=0 native/m3b3/setup.sh
+native/m3b3/build-lsfg.sh
+cp /tmp/g6mod/lsfg/mod-native.elf native/one/v60/vk.bin
+SF_POOL_BYTES=0x50000000 VARIANT=60 V60_ANY=1 TESTER=1 bash native/one/build.sh
+```
+
+O resultado é `ps5-fg-60-tester.elf`, publicado na release como `ff16-fg-60.elf`.
+
+## Limitações conhecidas
+
+- Testado apenas em PS5 Pro, firmware 13.60, versão 01.003.004 do jogo. Outras versões do jogo mudam os endereços.
+- Pode haver um pouco de ghosting em movimentos rápidos, que é comum em frame generation sem vetores de movimento.
+- Com HDR ligado não foi testado.
+
+## Licença
+
+GPL-3.0, a mesma do ps5-mvfg.
