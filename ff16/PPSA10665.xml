@@ -88,4 +88,17 @@
             <Line Type="mask" Address="41 0F B6 51 21 41 0F B6 71 20 39 D1" Value="BA4B000000"/>
         </PatchList>
     </Metadata>
+    <Metadata Title="FINAL FANTASY XVI"
+              Name="Quality + FG: teto 1440p (67%)"
+              Note="Para o frame generation no modo QUALIDADE. So limita o TETO da resolucao dinamica em 67% de 4K (o minimo do jogo continua), para sobrar GPU para o LSFG nas cenas pesadas. Use junto com a opcao Frame generation. Mais folga que o 1620p, para giros de camera. Se o minimo do jogo for maior, o minimo vale."
+              Author="Claude"
+              PatchVer="1.0"
+              AppVer="01.003.004"
+              AppElf="eboot.bin">
+        <PatchList>
+            <!-- VA 0x0100A7AD / 0x0100A98B: only the DRS max load [r9+0x21] -> 67 -->
+            <Line Type="mask" Address="41 0F B6 51 21 41 0F B6 41 20 39 D1" Value="BA43000000"/>
+            <Line Type="mask" Address="41 0F B6 51 21 41 0F B6 71 20 39 D1" Value="BA43000000"/>
+        </PatchList>
+    </Metadata>
 </Patch>

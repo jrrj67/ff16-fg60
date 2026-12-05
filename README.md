@@ -36,6 +36,7 @@ O `Lossless.dll` não vem neste repositório nem no ELF. Ele é de um software p
 |---|---|
 | Frame generation: liberar 2 GiB de memoria | Diminui o pool de memória que o jogo reserva no boot, para sobrar espaço para o driver Vulkan e as texturas do LSFG. |
 | **Quality + FG: teto 1620p (75%) (recomendado)** | Limita só o teto da resolução dinâmica do modo Qualidade. Isso dá à GPU a folga de que o LSFG precisa ao andar. **É a configuração recomendada: foi a mais estável nos testes, com 60 fps no PS5 Pro.** |
+| Quality + FG: teto 1440p (67%) | Teto mais baixo, com mais folga para a GPU quando a câmera gira rápido. Use no lugar do 1620p se sentir stutter nos giros. Se o mínimo da resolução dinâmica do jogo for maior, o mínimo vale. |
 | Quality + FG: teto 1800p (83%) | Teto mais alto. Fica mais nítido, mas foi menos estável que o de 1620p nos testes. |
 | Performance 1440p / 1080p fixo, Quality 1080p fixo 60 | Patches de resolução fixa sem frame generation, da primeira fase do projeto. |
 
