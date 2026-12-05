@@ -168,7 +168,8 @@ static bool px10_on(void)
         g_px10 = stat("/data/ps5-fg-8bit", &st) == 0 ? 0 : 1;
         if (g_px10)
         {
-            g_real10 = malloc((size_t)g_buf_bytes);
+            void *raw = malloc((size_t)g_buf_bytes + 64);
+            g_real10 = raw ? (void *)(((uintptr_t)raw + 63) & ~(uintptr_t)63) : nullptr;
             if (!g_real10)
                 g_px10 = 0;
         }
@@ -177,7 +178,7 @@ static bool px10_on(void)
     }
     return g_px10 == 1;
 }
-__attribute__((target("avx2"))) static void px_10_to_8(void *dst, const void *src, size_t bytes)
+__attribute__((target("avx2"), unused)) static void px_10_to_8(void *dst, const void *src, size_t bytes)
 {
     const __m256i m = _mm256_set1_epi32(0xff);
     const __m256i a85 = _mm256_set1_epi32(0x55);
@@ -195,6 +196,47 @@ __attribute__((target("avx2"))) static void px_10_to_8(void *dst, const void *sr
                                           _mm256_or_si256(_mm256_slli_epi32(b, 16), _mm256_slli_epi32(a, 24)));
         _mm256_storeu_si256(d + i, o);
     }
+}
+/* one pass over the game's buffer: the 10-bit original streamed to the staging copy, the 8-bit conversion into LSFG's
+ * frame image (both 32-byte aligned: the staging copy by construction, the image and the display buffers by the GPU) */
+__attribute__((target("avx2"))) static void px_in_fused(void *stage, void *frame8, const void *src, size_t bytes)
+{
+    const __m256i m = _mm256_set1_epi32(0xff);
+    const __m256i a85 = _mm256_set1_epi32(0x55);
+    const __m256i *s = (const __m256i *)src;
+    __m256i *st = (__m256i *)stage;
+    __m256i *d = (__m256i *)frame8;
+    const size_t n = bytes / 32;
+    for (size_t i = 0; i < n; i++)
+    {
+        const __m256i v = _mm256_load_si256(s + i);
+        _mm256_stream_si256(st + i, v);
+        const __m256i r = _mm256_and_si256(_mm256_srli_epi32(v, 2), m);
+        const __m256i g = _mm256_and_si256(_mm256_srli_epi32(v, 12), m);
+        const __m256i b = _mm256_and_si256(_mm256_srli_epi32(v, 22), m);
+        const __m256i a = _mm256_mullo_epi32(_mm256_srli_epi32(v, 30), a85);
+        const __m256i o = _mm256_or_si256(_mm256_or_si256(r, _mm256_slli_epi32(g, 8)),
+                                          _mm256_or_si256(_mm256_slli_epi32(b, 16), _mm256_slli_epi32(a, 24)));
+        _mm256_storeu_si256(d + i, o);
+    }
+    _mm_sfence();
+}
+/* a plain copy into one of our display buffers with streaming stores (no cache pollution, nothing to flush) */
+__attribute__((target("avx2"))) static void px_stream_copy(void *dst, const void *src, size_t bytes)
+{
+    const __m256i *s = (const __m256i *)src;
+    __m256i *d = (__m256i *)dst;
+    const size_t n = bytes / 128;
+    for (size_t i = 0; i < n; i++, s += 4, d += 4)
+    {
+        const __m256i a = _mm256_load_si256(s), b = _mm256_load_si256(s + 1);
+        const __m256i c = _mm256_load_si256(s + 2), e = _mm256_load_si256(s + 3);
+        _mm256_stream_si256(d, a);
+        _mm256_stream_si256(d + 1, b);
+        _mm256_stream_si256(d + 2, c);
+        _mm256_stream_si256(d + 3, e);
+    }
+    _mm_sfence();
 }
 __attribute__((target("avx2"))) static void px_8_to_10(void *dst, const void *src, size_t bytes)
 {
@@ -214,8 +256,9 @@ __attribute__((target("avx2"))) static void px_8_to_10(void *dst, const void *sr
         const __m256i b10 = _mm256_or_si256(_mm256_slli_epi32(b, 2), _mm256_srli_epi32(b, 6));
         const __m256i o = _mm256_or_si256(_mm256_or_si256(r10, _mm256_slli_epi32(g10, 10)),
                                           _mm256_or_si256(_mm256_slli_epi32(b10, 20), _mm256_slli_epi32(a, 30)));
-        _mm256_storeu_si256(d + i, o);
+        _mm256_stream_si256(d + i, o);
     }
+    _mm_sfence();
 }
 
 static void do_frame(const label_slot &f, bool generate)
@@ -241,8 +284,7 @@ static void do_frame(const label_slot &f, bool generate)
     {
         if (px10_on())
         {
-            memcpy(g_real10, src, (size_t)g_buf_bytes);  /* the real frame, 10-bit, before the game reuses its buffer */
-            px_10_to_8(frame, g_real10, (size_t)g_buf_bytes);
+            px_in_fused(g_real10, frame, src, (size_t)g_buf_bytes); /* the 10-bit original kept + LSFG's 8-bit copy */
         }
         else
             memcpy(frame, src, (size_t)g_buf_bytes);
@@ -322,7 +364,10 @@ static void do_frame(const label_slot &f, bool generate)
     const void *real = generate && frame ? (px10_on() ? (const void *)g_real10 : (const void *)frame) : src;
     if (real)
     {
-        memcpy((void *)(uintptr_t)g_our_bufs[real_index], real, (size_t)g_buf_bytes);
+        if (px10_on() && real == g_real10)
+            px_stream_copy((void *)(uintptr_t)g_our_bufs[real_index], real, (size_t)g_buf_bytes);
+        else
+            memcpy((void *)(uintptr_t)g_our_bufs[real_index], real, (size_t)g_buf_bytes);
         /* the real frame must reach the screen: retry up to 30 vblanks (~0.5 s) */
         g_last_real_rc = flip_retry((int32_t)f.handle, (int32_t)(g_our_start + real_index), (int32_t)f.mode,
                                     (int64_t)f.arg, 30);

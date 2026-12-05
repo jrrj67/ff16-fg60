@@ -536,7 +536,7 @@ static bool submit_wait(VkCommandBuffer cmd, const char *what)
 #if G6_MULTIGEN
 #define G6_FLOW_SCALE 0.5f
 #else
-#define G6_FLOW_SCALE 1.0f
+#define G6_FLOW_SCALE 0.5f /* FF16: quality mode leaves little GPU: half-resolution flow (flow75/flow100 override) */
 #endif
 #endif
 static float flow_scale_wanted(void)
