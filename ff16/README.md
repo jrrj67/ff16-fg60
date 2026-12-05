@@ -24,7 +24,7 @@ O `Lossless.dll` não vem neste repositório nem no ELF. Ele é de um software p
    - **Frame generation: liberar 2 GiB de memoria**
    - **Quality + FG: teto 1620p (75%)**
 3. No jogo, escolha o modo **Qualidade**.
-4. Envie `ff16-fg-60.elf` (está na release) pelo seu loader de payload antes de abrir o jogo.
+4. Envie `ff16/bin/ff16-fg-60.elf` pelo seu loader de payload antes de abrir o jogo.
 
 ## O que cada patch faz
 
@@ -54,7 +54,7 @@ cp /tmp/g6mod/lsfg/mod-native.elf native/one/v60/vk.bin
 SF_POOL_BYTES=0x50000000 VARIANT=60 V60_ANY=1 TESTER=1 bash native/one/build.sh
 ```
 
-O resultado é `ps5-fg-60-tester.elf`, publicado na release como `ff16-fg-60.elf`.
+O resultado é `ps5-fg-60-tester.elf`, copiado para `ff16/bin/ff16-fg-60.elf`.
 
 ## Limitações conhecidas
 
