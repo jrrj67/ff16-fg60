@@ -196,8 +196,7 @@ hook2(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
     struct reg_shared *s = sp();
     const int32_t rc = ((h2_alloc_t)s->fn_alloc2)((int64_t)a, (int64_t)b, c, d, (int32_t)e, (int64_t *)(uintptr_t)f);
     /* only the entries inside reg_shared's own page: past it is m3b3c's alloc_shared */
-    if (s->h2_n < 64 && __builtin_offsetof(struct reg_shared, h2) + (s->h2_n + 1) * sizeof(struct h2_ent) <=
-                            REG_SHARED_PAGE) {
+    if (s->h2_n < REG_H2_MAX) {
         struct h2_ent *x = &s->h2[s->h2_n];
         x->size = c;
         x->start = a;

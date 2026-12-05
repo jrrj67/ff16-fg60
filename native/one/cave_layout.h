@@ -17,8 +17,8 @@
 #include <stdint.h>
 #include <string.h>
 
-#define CL_LO 0x8f69300u   /* the padding: the last code byte is at 0x8f692db (eboot text segment memsz 0x8f692dc) */
-#define CL_HI 0x8f6c000u   /* .rodata starts here (not executable) */
+#define CL_LO 0x1555e80u /* FF16: last code byte 0x1555e5b */   /* the padding: the last code byte is at 0x8f692db (eboot text segment memsz 0x8f692dc) */
+#define CL_HI 0x1558000u /* FF16: .rodata starts here */   /* .rodata starts here (not executable) */
 #define CL_MARGIN 32u      /* kept clear around anything taken */
 #define CL_ALIGN 0x40u     /* where a moved piece may start */
 #define CL_MAX_EXTRA 96

@@ -50,12 +50,13 @@
 
 /* The second allocator's GOT slot and its unresolved (lazy PLT) value, eboot-relative (PPSA38500).
  * Firmware-independent: these are offsets in the game, not in a system library. */
-#define REG_VA_GOT2 0xa3eb400u
-#define REG_VA_GOT2_LAZY 0x8f68c96u
-#define REG_VA_EBOOT_END 0xe7c8000u
+#define REG_VA_GOT2 0x1bbaee0u /* FF16: sceKernelAllocateDirectMemory GOT */
+#define REG_VA_GOT2_LAZY 0x1554d26u /* FF16: AllocateDirectMemory PLT stub + 6 (resolved at launch anyway) */
+#define REG_VA_EBOOT_END 0x2cc8000u /* FF16 image end */
 /* reg_shared sits at eboot+0xe7c6000 and alloc_shared at +0xe7c7000: only this much is ours. h2[] runs past
  * that page if all 64 entries fill, so the hook stops logging at the last entry that fits. */
 #define REG_SHARED_PAGE 0x1000u
+#define REG_H2_MAX 16 /* FF16: only ~3 KB of data tail, so a short allocation log */
 /* hook2's fixed offset in the reghook blob (reghook.ld places it, build.sh checks it, m2inj arms cave + this).
  * 0xC80, not the original 0xC00: reg_entry grew past 0xC00 with clang 21 (3082 bytes); hook2 (677) still ends
  * before native/one's world-wait stub at cave + 0xF80. */
@@ -154,5 +155,5 @@ struct reg_shared {
         int64_t avail_rc;
         uint64_t avail_size;
         int64_t avail_phys;
-    } h2[64];
+    } h2[REG_H2_MAX];
 };

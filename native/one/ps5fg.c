@@ -46,18 +46,18 @@ int m2inj_main(void);
 extern int m2inj_wait_launch_s; /* m2inj.c: seconds to wait for the launch, < 0 = no limit */
 int m3b3c_main(void);
 
-#define TITLE_ID "PPSA38500"
+#define TITLE_ID "PPSA10665" /* FINAL FANTASY XVI */
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
-#define VA_REG_DATA 0xe7c6000u            /* m2inj's reg_shared */
+#define VA_REG_DATA 0x2cc7410u            /* m2inj's reg_shared */
 #define VA_APPLY_SLOT (0xa34c4e0u + 13u * 8u)      /* the fallback upscaler's vtable, slot 13 = apply (mvview.inc) */
 #define VA_APPLY_ORIG 0x62eae60u
 #define VA_APPLY_SLOT_PSSR (0xa34c440u + 13u * 8u) /* PSSR upscaler's vtable, slot 13 = apply (mvview.inc) */
 #define VA_APPLY_ORIG_PSSR 0x62e6c60u
-#define VA_STUB 0x8f6af80u                         /* fallback counting stub in the cave's gap after the reghook blob (0x8f6a000 + 3877 bytes; m2r/build.sh checks it ends before here) */
-#define VA_STUB_PSSR 0x8f6afa0u                    /* PSSR counting stub in the cave's gap */
-#define VA_STUB_END 0x8f6b000u                     /* m3b3c's threadblob starts here */
-#define VA_ALLOC_DATA 0xe7c7000u          /* m3b3c's alloc_shared */
-#define VA_EBOOT_END 0xe7c8000u
+#define VA_STUB 0x1556f80u                         /* fallback counting stub in the cave's gap after the reghook blob (0x8f6a000 + 3877 bytes; m2r/build.sh checks it ends before here) */
+#define VA_STUB_PSSR 0x1556fa0u                    /* PSSR counting stub in the cave's gap */
+#define VA_STUB_END 0x1557000u                     /* m3b3c's threadblob starts here */
+#define VA_ALLOC_DATA 0x2cc7c00u          /* m3b3c's alloc_shared */
+#define VA_EBOOT_END 0x2cc8000u
 #define VA_COUNT (VA_EBOOT_END - 8u)      /* the stub's call counter: the image's last 8 bytes, past both structs */
 #define LOG_PATH "/data/ps5-framegen-logs/ps5-fg-loader.txt"
 #define LOG_PREV "/data/ps5-framegen-logs/ps5-fg-loader-prev.txt" /* the last report, kept when a new one starts (a crash before the module
@@ -103,6 +103,7 @@ int m3b3c_main(void);
 
 _Static_assert(VA_REG_DATA + sizeof(struct reg_shared) <= VA_COUNT, "reg_shared overlaps the stub counter");
 _Static_assert(VA_ALLOC_DATA + sizeof(struct alloc_shared) <= VA_COUNT, "alloc_shared overlaps the stub counter");
+_Static_assert(VA_REG_DATA + sizeof(struct reg_shared) <= VA_ALLOC_DATA, "reg_shared overlaps alloc_shared");
 #define STUB_LEN 21u /* lock inc [counter] (8) + movabs r11, orig (10) + jmp r11 (3) */
 _Static_assert(VA_STUB + STUB_LEN <= VA_STUB_PSSR && VA_STUB_PSSR + STUB_LEN <= VA_STUB_END,
                "stubs do not fit the cave gap");
@@ -171,7 +172,7 @@ static void notify(const char *msg) {
  * waited. One notification says it is loading - nothing of ours can draw in the game before the module is in; from
  * then on the module's own banner says STARTING / ON and shows live changes (m3b3/menu.inc, menu_note). A failure
  * to start is said in words too. /data/ps5-fg-quiet: neither (the refusals above are still shown). */
-static void step(const char *msg) {
+__attribute__((unused)) static void step(const char *msg) {
     struct stat st;
     if (stat("/data/ps5-fg-quiet", &st) == 0)
         return;
@@ -190,7 +191,7 @@ static void sleep_ms(long ms) {
  * The port is tested by binding it, not by connecting: the debugger never sees us. */
 #define DBG_PORT 744
 #define DBG_WAIT_S 25
-static int debugger_port_taken(void) {
+__attribute__((unused)) static int debugger_port_taken(void) {
     const int s = socket(AF_INET, SOCK_STREAM, 0);
     if (s < 0)
         return 0;
@@ -266,7 +267,7 @@ static int wr(pid_t pid, uintptr_t addr, const void *src, size_t n) {
 }
 /* 8-byte pointers the game reads (GOT / vtable slots): written with the game stopped, as m2inj's set_got.
  * If rollback is non-NULL and a later write fails, any earlier writes are restored inside the same stop. */
-static int set_ptrs(pid_t pid, size_t n, const uintptr_t *at, const uint64_t *value, const uint64_t *rollback) {
+__attribute__((unused)) static int set_ptrs(pid_t pid, size_t n, const uintptr_t *at, const uint64_t *value, const uint64_t *rollback) {
     const int stopped = (kill(pid, SIGSTOP) == 0);
     if (stopped)
         for (int i = 0; i < 50 && proc_stopped(pid) != 1; i++)
@@ -356,7 +357,7 @@ static void poll_alloc_log(pid_t pid, uintptr_t base) {
     static int late_shown = 0;
     if (rd(pid, base + VA_REG_DATA, &rs, sizeof(rs)) != 0 || rs.magic != REG_MAGIC)
         return;
-    const uint64_t n = rs.h2_n > 64 ? 64 : rs.h2_n;
+    const uint64_t n = rs.h2_n > REG_H2_MAX ? REG_H2_MAX : rs.h2_n;
     for (; shown < n; shown++) {
         const struct h2_ent *x = &rs.h2[shown];
         out("  game alloc #%lu: %lu MiB (%#lx) type %d in [%#lx, %#lx) -> rc %#x phys %#lx; then largest free run "
@@ -405,68 +406,75 @@ static int install_count_stub(pid_t pid, uintptr_t stub, uintptr_t count, uintpt
     return wr(pid, stub, code, sizeof(code));
 }
 
+/* FF16 port: the world wait counts calls of the game's scene / dynamic-resolution function (eboot 0x1007b3c, the one
+ * that turns the vsync interval into the resolution budget). Its only caller is a direct call at 0x11b56cb: the call's
+ * rel32 is pointed at a counting stub in the cave (lock inc counter; jmp 0x1007b3c) while we wait, then put back. */
+#define VA_SCENE_CALL 0x11b56cbu
+#define VA_SCENE_FN 0x1007b3cu
+static int set_call_rel(pid_t pid, uintptr_t site, int32_t rel) {
+    const int stopped = (kill(pid, SIGSTOP) == 0);
+    if (stopped)
+        for (int i = 0; i < 50 && proc_stopped(pid) != 1; i++)
+            sleep_ms(2);
+    const int r = wr(pid, site + 1, &rel, 4);
+    if (stopped)
+        for (int i = 0; i < 10; i++) {
+            kill(pid, SIGCONT);
+            sleep_ms(3);
+            if (proc_stopped(pid) == 0)
+                break;
+        }
+    return r;
+}
 /* 1 = the game is drawing its world; 0 = gave up (the game ended, timed out, or the stub could not go in) */
 static int wait_for_world(pid_t pid, uintptr_t base) {
     const uintptr_t count = base + VA_COUNT;
-    const uintptr_t slots[2] = {base + VA_APPLY_SLOT, base + VA_APPLY_SLOT_PSSR};
-    const uintptr_t origs[2] = {base + VA_APPLY_ORIG, base + VA_APPLY_ORIG_PSSR};
+    const uintptr_t site = base + VA_SCENE_CALL, fn = base + VA_SCENE_FN;
     const uintptr_t stub0 = one_cave_stubs(pid, base); /* cave.inc: usually base + VA_STUB */
     if (!stub0) {
-        out("no place for the world-wait counters in the game's code area: stopping\n");
+        out("no place for the world-wait counter in the game's code area: stopping\n");
         return 0;
     }
-    const uintptr_t stubs[2] = {stub0, stub0 + (VA_STUB_PSSR - VA_STUB)};
-    const char *names[2] = {"fallback", "PSSR"};
-    int hooked[2] = {0, 0};
+    uint8_t call[5];
+    if (rd(pid, site, call, 5) != 0 || call[0] != 0xe8) {
+        out("the scene call at %#x is not the expected call (another game version?): stopping\n", VA_SCENE_CALL);
+        return 0;
+    }
+    int32_t orig_rel;
+    memcpy(&orig_rel, call + 1, 4);
+    if ((uintptr_t)((intptr_t)(site + 5) + orig_rel) != fn) {
+        out("the scene call at %#x does not call %#x (another game version?): stopping\n", VA_SCENE_CALL, VA_SCENE_FN);
+        return 0;
+    }
     const uint64_t zero = 0;
     if (wr(pid, count, &zero, 8) != 0) {
         out("could not zero the counting slot: stopping\n");
         return 0;
     }
-    uintptr_t h_at[2];
-    uint64_t h_val[2], r_val[2];
-    size_t nh = 0;
-    for (int k = 0; k < 2; k++) {
-        uint64_t cur = 0;
-        if (rd(pid, slots[k], &cur, 8) != 0 || cur != origs[k]) {
-            out("  %s apply slot holds %#lx (expected %#lx): skipping\n", names[k], (unsigned long)cur,
-                (unsigned long)origs[k]);
-            continue;
-        }
-        if (install_count_stub(pid, stubs[k], count, origs[k]) != 0) {
-            out("could not write %s counting stub: stopping\n", names[k]);
-            return 0;
-        }
-        h_at[nh] = slots[k];
-        h_val[nh] = stubs[k];
-        r_val[nh] = origs[k];
-        nh++;
-        hooked[k] = 1;
-    }
-    if (nh == 0) {
-        out("neither fallback nor PSSR apply slot matched expected original: stopping\n");
+    if (install_count_stub(pid, stub0, count, fn) != 0) {
+        out("could not write the counting stub: stopping\n");
         return 0;
     }
-    if (set_ptrs(pid, nh, h_at, h_val, r_val) != 0) {
-        out("could not point upscaler apply slot(s) at counting stub(s): stopping\n");
+    const int64_t nrel = (int64_t)stub0 - (int64_t)(site + 5);
+    if (nrel > INT32_MAX || nrel < INT32_MIN || set_call_rel(pid, site, (int32_t)nrel) != 0) {
+        out("could not point the scene call at the counting stub: stopping\n");
         return 0;
     }
-    out("waiting for the game world (counting upscaler calls: fallback=%d PSSR=%d; menus and loading do not call it)...\n",
-        hooked[0], hooked[1]);
+    out("waiting for the game world (counting scene calls; the stub is at %#lx)...\n", (unsigned long)(stub0 - base));
     uint64_t last = 0, calls = 0;
     int run = 0, world = 0;
     const int samples = WORLD_MAX_S * 1000 / WORLD_SAMPLE_MS;
     for (int i = 0; i < samples; i++) {
-        for (int k = 0; k < WORLD_SAMPLE_MS / 25; k++) { /* the allocation log, often: the game may die mid-sample */
+        for (int k = 0; k < WORLD_SAMPLE_MS / 25; k++) {
             sleep_ms(25);
             poll_alloc_log(pid, base);
         }
         if (proc_stopped(pid) < 0) {
-            out("the game closed (or crashed) while waiting, upscaler calls %lu\n", (unsigned long)calls);
+            out("the game closed (or crashed) while waiting, scene calls %lu\n", (unsigned long)calls);
             return 0;
         }
         rd(pid, count, &calls, 8);
-        watch_registrations(pid, base, "waiting for the world"); /* item 62 */
+        watch_registrations(pid, base, "waiting for the world");
         run = (calls - last >= WORLD_MIN_CALLS) ? run + 1 : 0;
         last = calls;
         if (run >= WORLD_SAMPLES) {
@@ -474,18 +482,17 @@ static int wait_for_world(pid_t pid, uintptr_t base) {
             break;
         }
         if (i % 20 == 19)
-            out("...still waiting for the world (%d s, upscaler calls so far %lu)\n", (i + 1) * WORLD_SAMPLE_MS / 1000,
+            out("...still waiting for the world (%d s, scene calls so far %lu)\n", (i + 1) * WORLD_SAMPLE_MS / 1000,
                 (unsigned long)calls);
     }
-    if (set_ptrs(pid, nh, h_at, r_val, NULL) != 0) {
-        out("WARNING: could not put upscaler apply slot(s) back: not loading (mvview would refuse it)\n");
-        return 0;
+    if (set_call_rel(pid, site, orig_rel) != 0) {
+        out("WARNING: could not put the scene call back (the stub stays, it only counts): continuing\n");
     }
     sleep_ms(200);
     if (!world)
-        out("no world after %d min: stopping, nothing loaded (slots restored)\n", WORLD_MAX_S / 60);
+        out("no world after %d min: stopping, nothing loaded (call restored)\n", WORLD_MAX_S / 60);
     else
-        out("in the world (upscaler calls %lu); slots restored -> loading frame generation\n", (unsigned long)calls);
+        out("in the world (scene calls %lu); call restored -> loading frame generation\n", (unsigned long)calls);
     return world;
 }
 

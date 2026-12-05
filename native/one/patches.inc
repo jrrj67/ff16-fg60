@@ -306,6 +306,17 @@ int one_patch_game(int pid) {
         gp_list_presets();
         loaded_for = pid;
     }
+#ifndef FF16_GAME_PATCHES
+    /* FF16 port: the built-in patches are GTA VI (PPSA38500) sites - none is applied here. Use the PS Patch System
+     * for the FF16 XML patches (60 fps / resolution). */
+    {
+        static int said;
+        if (!said)
+            out("game patches: none built in for FINAL FANTASY XVI (use the PS Patch System for its XML)\n");
+        said = 1;
+        return 1;
+    }
+#endif
     int want[GP_COUNT], n = 0, fps = 0, fov = 0;
     int64_t dms_mib = 0;
     const int model = gp_model(&dms_mib);

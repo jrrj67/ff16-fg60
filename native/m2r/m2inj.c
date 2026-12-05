@@ -27,14 +27,15 @@
 #include "fw_profiles.h"
 #include "proc_write.h"
 
-#define TITLE_ID "PPSA38500"
+#define TITLE_ID "PPSA10665" /* FINAL FANTASY XVI */
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
-#define VA_REG_STUB 0x8f678e0u
-#define VA_REG_GOT 0xa3eaa28u
-#define VA_CAVE 0x8f6a000u
-#define VA_CAVE_END 0x8f6c000u
-#define VA_DATA 0xe7c6000u
-#define VA_EBOOT_END 0xe7c8000u
+/* FF16 01.003.004 */
+#define VA_REG_STUB 0x1554b10u
+#define VA_REG_GOT 0x1bbadd8u
+#define VA_CAVE 0x1556000u
+#define VA_CAVE_END 0x1558000u
+#define VA_DATA 0x2cc7410u /* the data tail past .bss (3056 bytes free) */
+#define VA_EBOOT_END 0x2cc8000u
 #define BUF_BYTES 33423360ULL
 /* NBUF = how many of OUR buffers we append to the game's 2 (total registered = 2 + NBUF). 4 is the
  * frame loop's need (2 gen/real pairs) and the proven 11.40 value. On 13.00 that total (6) blanks

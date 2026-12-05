@@ -41,12 +41,12 @@ static int one_cave_compute(pid_t pid, uintptr_t base) {
     {
         struct stat st;
         if (stat("/data/ps5-fg-test-cavemove", &st) == 0 && ne < CL_MAX_EXTRA) {
-            extra[ne].va = 0x8f6a000u, extra[ne].len = 0x40u, ne++;
+            extra[ne].va = 0x1556000u, extra[ne].len = 0x40u, ne++;
             out("code area: TEST /data/ps5-fg-test-cavemove - the launch hook's usual place counts as taken\n");
         }
     }
-    g_cl[0] = (struct cl_piece){"the launch hook (m2inj)", 0x8f6a000u, one_reghook_len(), 0};
-    g_cl[1] = (struct cl_piece){"the module loader (m3b3c)", 0x8f6b000u, one_threadblob_len(), 0};
+    g_cl[0] = (struct cl_piece){"the launch hook (m2inj)", 0x1556000u, one_reghook_len(), 0};
+    g_cl[1] = (struct cl_piece){"the module loader (m3b3c)", 0x1557000u, one_threadblob_len(), 0};
     g_cl[2] = (struct cl_piece){"the world-wait counters", VA_STUB, CL_STUBS_LEN, 0};
     /* what already uses the padding: the used runs as fwprobe reports them, named when they are a known VI-Patch piece */
     uint32_t used = 0;
