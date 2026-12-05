@@ -150,6 +150,74 @@ static bool wait_label(uint32_t seq)
     }
 }
 
+#include <immintrin.h>
+#include <stdlib.h>
+
+/* FF16 port: the game's display buffers are 2:10:10:10 even with SDR output, while LSFG's images are 8:8:8:8. Per
+ * 32-bit pixel (layout-agnostic, so the tiling does not matter): 10 -> 8 bits into LSFG's frame image, and the
+ * generated 8-bit output back to 10 bits into our display buffer. The real frame keeps its 10 bits: it is saved to a
+ * staging copy at copy-in (the game may reuse its buffer while the chain runs) and shown from there.
+ * /data/ps5-fg-8bit turns it off (a game with 8-bit buffers). */
+static int g_px10 = -1; /* -1 not looked at yet, 1 convert, 0 plain copies */
+static void *g_real10 = nullptr;
+static bool px10_on(void)
+{
+    if (g_px10 < 0)
+    {
+        struct stat st;
+        g_px10 = stat("/data/ps5-fg-8bit", &st) == 0 ? 0 : 1;
+        if (g_px10)
+        {
+            g_real10 = malloc((size_t)g_buf_bytes);
+            if (!g_real10)
+                g_px10 = 0;
+        }
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "pixel format: %s\n",
+             g_px10 ? "2:10:10:10 buffers (converted for LSFG)" : "8:8:8:8 buffers (or no staging memory)");
+    }
+    return g_px10 == 1;
+}
+__attribute__((target("avx2"))) static void px_10_to_8(void *dst, const void *src, size_t bytes)
+{
+    const __m256i m = _mm256_set1_epi32(0xff);
+    const __m256i a85 = _mm256_set1_epi32(0x55);
+    const __m256i *s = (const __m256i *)src;
+    __m256i *d = (__m256i *)dst;
+    const size_t n = bytes / 32;
+    for (size_t i = 0; i < n; i++)
+    {
+        const __m256i v = _mm256_loadu_si256(s + i);
+        const __m256i r = _mm256_and_si256(_mm256_srli_epi32(v, 2), m);
+        const __m256i g = _mm256_and_si256(_mm256_srli_epi32(v, 12), m);
+        const __m256i b = _mm256_and_si256(_mm256_srli_epi32(v, 22), m);
+        const __m256i a = _mm256_mullo_epi32(_mm256_srli_epi32(v, 30), a85);
+        const __m256i o = _mm256_or_si256(_mm256_or_si256(r, _mm256_slli_epi32(g, 8)),
+                                          _mm256_or_si256(_mm256_slli_epi32(b, 16), _mm256_slli_epi32(a, 24)));
+        _mm256_storeu_si256(d + i, o);
+    }
+}
+__attribute__((target("avx2"))) static void px_8_to_10(void *dst, const void *src, size_t bytes)
+{
+    const __m256i m = _mm256_set1_epi32(0xff);
+    const __m256i *s = (const __m256i *)src;
+    __m256i *d = (__m256i *)dst;
+    const size_t n = bytes / 32;
+    for (size_t i = 0; i < n; i++)
+    {
+        const __m256i v = _mm256_loadu_si256(s + i);
+        const __m256i r = _mm256_and_si256(v, m);
+        const __m256i g = _mm256_and_si256(_mm256_srli_epi32(v, 8), m);
+        const __m256i b = _mm256_and_si256(_mm256_srli_epi32(v, 16), m);
+        const __m256i a = _mm256_srli_epi32(v, 30);
+        const __m256i r10 = _mm256_or_si256(_mm256_slli_epi32(r, 2), _mm256_srli_epi32(r, 6));
+        const __m256i g10 = _mm256_or_si256(_mm256_slli_epi32(g, 2), _mm256_srli_epi32(g, 6));
+        const __m256i b10 = _mm256_or_si256(_mm256_slli_epi32(b, 2), _mm256_srli_epi32(b, 6));
+        const __m256i o = _mm256_or_si256(_mm256_or_si256(r10, _mm256_slli_epi32(g10, 10)),
+                                          _mm256_or_si256(_mm256_slli_epi32(b10, 20), _mm256_slli_epi32(a, 30)));
+        _mm256_storeu_si256(d + i, o);
+    }
+}
+
 static void do_frame(const label_slot &f, bool generate)
 {
     g_flips++;
@@ -171,7 +239,13 @@ static void do_frame(const label_slot &f, bool generate)
         generate = false;
     if (generate)
     {
-        memcpy(frame, src, (size_t)g_buf_bytes);
+        if (px10_on())
+        {
+            memcpy(g_real10, src, (size_t)g_buf_bytes);  /* the real frame, 10-bit, before the game reuses its buffer */
+            px_10_to_8(frame, g_real10, (size_t)g_buf_bytes);
+        }
+        else
+            memcpy(frame, src, (size_t)g_buf_bytes);
         ps5vk_flush_cpu_cache(frame, (size_t)g_buf_bytes);
     }
     const uint64_t t1 = tsc();
@@ -231,7 +305,10 @@ static void do_frame(const label_slot &f, bool generate)
         if (out)
         {
             ps5vk_flush_cpu_cache(out, (size_t)g_buf_bytes);
-            memcpy((void *)(uintptr_t)g_our_bufs[gen_index], out, (size_t)g_buf_bytes);
+            if (px10_on())
+                px_8_to_10((void *)(uintptr_t)g_our_bufs[gen_index], out, (size_t)g_buf_bytes);
+            else
+                memcpy((void *)(uintptr_t)g_our_bufs[gen_index], out, (size_t)g_buf_bytes);
             /* a generated frame is worth 2 vblanks of retrying, no more */
             g_last_rc = flip_retry((int32_t)f.handle, (int32_t)(g_our_start + gen_index), (int32_t)f.mode,
                                    (int64_t)f.arg, 2);
@@ -242,7 +319,7 @@ static void do_frame(const label_slot &f, bool generate)
     }
     /* the real frame: LSFG's copy of it when it ran (the game's buffer may already be in use again),
      * else the game's buffer itself */
-    const void *real = generate && frame ? frame : src;
+    const void *real = generate && frame ? (px10_on() ? (const void *)g_real10 : (const void *)frame) : src;
     if (real)
     {
         memcpy((void *)(uintptr_t)g_our_bufs[real_index], real, (size_t)g_buf_bytes);
