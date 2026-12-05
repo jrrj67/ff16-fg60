@@ -65,6 +65,8 @@ static char g_dir[256], g_psp[300], g_ours[300], g_list[300], g_flag[300], g_all
 #define UP_DIR g_ours
 #define UP_LIST g_list
 #define UP_FLAG_PREFIX g_flag
+#define CL_LO 0x1555e80u /* cave_layout.h (FF16): the text padding */
+#define CL_HI 0x1558000u
 #include "../fingerprint.h"
 #include "../game_patches.h"
 #include "../user_patches.inc"
@@ -449,11 +451,11 @@ static void test_apply(const char *repo_xml) {
     CHECK(u->state == UP_APPLIED && g_mem[FP_CAVE_VA + 0x10] == 0xcc, "Cave: %d %s", u->state, u->why);
     { /* and its line is among the ranges frame generation keeps clear of (up_written_ranges, cave.inc) */
         uint32_t va[64], len[64];
-        const int n = up_written_ranges(va, len, 64, 0x8f69300u, 0x8f6c000u); /* cave_layout.h's CL_LO / CL_HI */
+        const int n = up_written_ranges(va, len, 64, CL_LO, CL_HI);
         int seen = 0, outside = 0;
         for (int i = 0; i < n; i++) {
             seen |= va[i] == FP_CAVE_VA + 0x10 && len[i] == 1;
-            outside += va[i] + len[i] <= 0x8f69300u || va[i] >= 0x8f6c000u;
+            outside += va[i] + len[i] <= CL_LO || va[i] >= CL_HI;
         }
         CHECK(seen, "the written ranges hold the Cave entry's line (%d ranges)", n);
         CHECK(outside == 0, "only lines in the padding are listed (%d outside)", outside);

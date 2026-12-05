@@ -168,6 +168,9 @@ static void take(struct snap *x) {
      * the old when the page fills; check 6 validates the ring and the canary on its own */
     g_shared->h2_n = g_shared->h2_seq = g_shared->h2_total = 0;
     memset(g_shared->h2, 0, sizeof(g_shared->h2));
+    /* REG_H2_MAX can be smaller than the original's 64 entries (FF16: 16), so the original also logs into
+     * the rest of reg_shared's page, past the new h2[]: that tail is the same diagnostic ring, not compared */
+    memset((unsigned char *)g_shared->h2, 0, (size_t)(g_page + REG_SHARED_PAGE - (unsigned char *)g_shared->h2));
     /* raw_rec / game_bufs are diagnostics added after the original hook: the old code never writes
      * them, so they would always differ. Checks 4-6 cover them where they matter. */
     memset(g_shared->raw_rec, 0, sizeof(g_shared->raw_rec));
@@ -177,7 +180,7 @@ static void take(struct snap *x) {
     x->got2 = g_got2;
 }
 
-/* 13.00: old and new must do the same thing. n_allocs <= 52 so neither log runs past the page. */
+/* 13.00: old and new must do the same thing. n_allocs <= 48 so neither log runs past the page (FF16 layout, REG_H2_MAX 16). */
 static void same_as_old(const char *name, uint64_t fn_alloc2, uint64_t got_val, int n_allocs) {
     static struct snap a, b;
     arm(fn_alloc2, got_val, 12);
@@ -260,7 +263,7 @@ int main(void) {
     same_as_old("slot resolved at arm time", lib13, lib13, 10);
     same_as_old("slot lazy at arm, fallback address armed", lib13, lazy_value(), 10);
     same_as_old("no second allocator (fn_alloc2 = 0, slot empty)", 0, 0, 10);
-    same_as_old("52 allocations (the last entry inside the page)", lib13, lib13, 52);
+    same_as_old("48 allocations (the original's log near the page end)", lib13, lib13, 48);
 
     printf("4. 11.60\n");
     {
