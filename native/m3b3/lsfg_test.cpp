@@ -230,8 +230,8 @@ static void *test_worker(void *arg)
 #include <cstring>
 
 #define GAME_BASE          0x400000ull          /* eboot image base (M0a; stable across launches) */
-#define REG_STRUCT_ADDR    (GAME_BASE + 0xe7c6000) /* m2r reghook's reg_shared (VA_DATA) */
-#define SETFLIP_GOT_ADDR   (GAME_BASE + 0xa3eb6c0) /* sceAgcDcbSetFlip GOT (VADDR 0xa3eb6c0; runtime 0xa7eb6c0 per the payload logs) */
+#define REG_STRUCT_ADDR    (GAME_BASE + 0x2cc7410) /* FF16: m2r reghook's reg_shared (VA_DATA, the .data tail) */
+#define SETFLIP_GOT_ADDR   (GAME_BASE + 0x1bbb358) /* FF16 sceAgcDcbSetFlip GOT */ /* GTA was 0xa3eb6c0 */ /* sceAgcDcbSetFlip GOT (VADDR 0xa3eb6c0; runtime 0xa7eb6c0 per the payload logs) */
 #define BUF_BYTES_EXPECTED 33423360ull          /* 3840 * 2176 * 4 (M2a pitch/aligned height) */
 
 extern "C" int32_t sceVideoOutSubmitFlip(int32_t handle, int32_t bufferIndex, int32_t flipMode, int64_t flipArg);
@@ -349,7 +349,7 @@ static inline uint64_t tsc(void)
 /* sceAgcDriverSubmitDcb's GOT slot (NID UglJIZjGssM), on the same page as SetFlip's: dcbprobe.inc's hook goes in with
  * the flip hook, in the one RELRO lift (a second lift at runtime faulted, run 191246). It only forwards unless the
  * probe is capturing. */
-#define SUBMITDCB_GOT_ADDR (GAME_BASE + 0xa3eb480)
+#define SUBMITDCB_GOT_ADDR (GAME_BASE + 0x1bbb130) /* FF16 */
 /* the build switches (G6_MVVIEW below): the header is included again before loop_label.inc (identical defines); without
  * this the #if G6_MVVIEW blocks here were compiled out silently and the hook never went in (probes 2 and 4) */
 #include "g6_build_config.h"
@@ -2312,7 +2312,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
          * GPU packets + descriptor tables land in /data for offline analysis */
         (void)setenv("PS5VK_HANG_DUMP", PS5FG_LOG_DIR "/ps5-hang", 1);
         const uint64_t orig = sh ? sh->orig_setflip : 0;
-        if (!orig || (orig >= GAME_BASE && orig < GAME_BASE + 0xe7c8000))
+        if (!orig || (orig >= GAME_BASE && orig < GAME_BASE + 0x2cc8000)) /* FF16 image end */
             return 16; /* the original must be a libSceAgc function */
         g_orig_setflip = orig;
         if (!write_setflip_got((uint64_t)(uintptr_t)&flip_hook))
