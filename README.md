@@ -48,6 +48,16 @@ O `Lossless.dll` não vem neste repositório nem no ELF. Ele é de um software p
 
 O código específico deste port está em `native/m3b3/lsfg_test.cpp`, `native/m3b3/loop_label_paced.inc` e `native/one/`.
 
+## Pegar os logs para debug
+
+Os logs ficam em `/data/ps5-framegen-logs/` no console. Este script de PowerShell baixa todos por FTP para a pasta `ff16-logs` na sua Área de Trabalho. Troque o IP em `$ps5` pelo do seu PS5 e a porta pela do seu servidor FTP, se for outra.
+
+```powershell
+$ps5="192.168.0.146:2121";$h="ftp://$ps5/data/ps5-framegen-logs/";$d="$env:USERPROFILE\Desktop\ff16-logs";mkdir $d -Force|Out-Null;"ps5-fg-loader.txt","ps5-fg-loader-prev.txt","ps5-worker.txt","ps5-lsfg-run.txt","ps5-lsfg-stdout.txt","ps5-lsfg-step.txt","ps5-lsfg-dbg.txt","ps5-lsfg-heap.txt","ps5-lsfg-agc.txt","ps5-chain.txt","ps5-hang.txt","ps5-timing.txt","ps5-drv-err.txt"|%{curl.exe -s -o "$d\$_" "$h$_";$_}
+```
+
+A lista de arquivos é fixa porque o servidor FTP do console não aceita listagem (`NLST`). Os que não existirem na sessão ficam vazios ou não são criados. Os mais úteis são `ps5-lsfg-run.txt` (fps real e gerado), `ps5-fg-loader.txt` (início do payload) e `ps5-drv-err.txt` (erros do driver Vulkan).
+
 ## Build
 
 ```sh
