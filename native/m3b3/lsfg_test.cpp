@@ -34,6 +34,54 @@ static const char *ps5fg_log_path(const char *p, char *buf, size_t n)
     snprintf(buf, n, PS5FG_LOG_DIR "/%s", p + 6);
     return buf;
 }
+/* FF16 port: driver diagnostics (build-lsfg.sh renames the driver's __vk_errorf / mesa_log / sceAgcInit to these) */
+#include <stdarg.h>
+#define DRV_ERR_LOG "/data/ps5-framegen-logs/ps5-drv-err.txt"
+static void drv_err_write(const char *pre, const char *fmt, va_list ap)
+{
+    char msg[768];
+    int n = snprintf(msg, sizeof(msg), "%s", pre);
+    if (n < 0) n = 0;
+    int m = vsnprintf(msg + n, sizeof(msg) - (size_t)n - 2, fmt, ap);
+    if (m < 0) m = 0;
+    size_t len = (size_t)n + (size_t)m;
+    if (len > sizeof(msg) - 2) len = sizeof(msg) - 2;
+    msg[len++] = '\n';
+    int fd = open(DRV_ERR_LOG, O_WRONLY | O_CREAT | O_APPEND, 0777);
+    if (fd >= 0) { (void)!write(fd, msg, len); close(fd); }
+}
+extern "C" int32_t ps5fg_vk_errorf(const void *obj, int32_t error, const char *file, int line, const char *fmt, ...)
+{
+    (void)obj;
+    char pre[160];
+    snprintf(pre, sizeof(pre), "vk error %d at %s:%d: ", (int)error, file ? file : "?", line);
+    va_list ap;
+    va_start(ap, fmt);
+    if (fmt) drv_err_write(pre, fmt, ap); else { va_list z; va_copy(z, ap); drv_err_write(pre, "(no message)", z); va_end(z); }
+    va_end(ap);
+    return error;
+}
+extern "C" void ps5fg_mesa_log(int level, const char *tag, const char *fmt, ...)
+{
+    char pre[96];
+    snprintf(pre, sizeof(pre), "log %d %s: ", level, tag ? tag : "");
+    va_list ap;
+    va_start(ap, fmt);
+    drv_err_write(pre, fmt ? fmt : "", ap);
+    va_end(ap);
+}
+extern "C" int32_t sceAgcInit(uint32_t version);
+extern "C" int32_t ps5fg_agc_init(uint32_t version)
+{
+    const int32_t rc = sceAgcInit(version);
+    char line[96];
+    int n = snprintf(line, sizeof(line), "sceAgcInit(%u) -> %#x%s\n", version, (unsigned)rc,
+                     rc ? " (ignored: the game initialised AGC already)" : "");
+    int fd = open(DRV_ERR_LOG, O_WRONLY | O_CREAT | O_APPEND, 0777);
+    if (fd >= 0) { (void)!write(fd, line, (size_t)(n > 0 ? n : 0)); close(fd); }
+    return 0; /* the game's own init stands */
+}
+
 extern "C" int ps5fg_log_open(const char *path, int flags, ...)
 {
     int mode = 0;
@@ -1617,6 +1665,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
          * (run 222708 read stale ones from the run before) */
         ftrunc("/data/ps5-framegen-logs/ps5-lsfg-run.txt");
         ftrunc("/data/ps5-framegen-logs/ps5-lsfg-agc.txt");
+        ftrunc(DRV_ERR_LOG);
         ftrunc("/data/ps5-framegen-logs/ps5-hang.txt");
         ftrunc("/data/ps5-framegen-logs/ps5-hang.bin");
         int fd = open("/data/ps5-framegen-logs/ps5-lsfg-heap.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
@@ -1796,8 +1845,15 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qi;
     VkDevice device = VK_NULL_HANDLE;
-    if (vkCreateDevice(pd, &dci, nullptr, &device) != VK_SUCCESS)
-        return 6;
+    {
+        const VkResult cr = vkCreateDevice(pd, &dci, nullptr, &device);
+        char line[64];
+        int n = snprintf(line, sizeof(line), "vkCreateDevice -> %d\n", (int)cr);
+        int fd = open(DRV_ERR_LOG, O_WRONLY | O_CREAT | O_APPEND, 0777);
+        if (fd >= 0) { (void)!write(fd, line, (size_t)(n > 0 ? n : 0)); close(fd); }
+        if (cr != VK_SUCCESS)
+            return 6;
+    }
     mark(4);
     if (!Vulkan::LoadVulkanDeviceFunctions(device))
         return 7;
