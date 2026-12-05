@@ -4,6 +4,10 @@ Frame generation LSFG para FINAL FANTASY XVI. O jogo roda no modo Qualidade a 30
 
 Esta versão é um port do [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) (GPL-3.0) feito especificamente para este jogo. A v1 não tem menu dentro do jogo: os ajustes são feitos pelo XML. O README original do ps5-mvfg está em [docs/README-ps5-mvfg.md](docs/README-ps5-mvfg.md) e descreve recursos que este port não usa.
 
+> [!IMPORTANT]
+> **Configuração recomendada: ative "Quality + FG: teto 1620p (75%)" junto com "Frame generation: liberar 2 GiB de memoria".**
+> Nos testes no PS5 Pro, foi a combinação mais estável, com 60 fps ao andar. Sem teto, a GPU fica sem folga para o frame generation e o fps oscila entre 45 e 59. O teto de 1800p foi menos estável.
+
 ## Requisitos
 
 | Item | Versão testada |
@@ -22,7 +26,7 @@ O `Lossless.dll` não vem neste repositório nem no ELF. Ele é de um software p
 1. Copie `ff16/PPSA10665.xml` para a pasta de patches do PS Patch System.
 2. Ative estes dois patches e deixe os outros desligados:
    - **Frame generation: liberar 2 GiB de memoria**
-   - **Quality + FG: teto 1620p (75%)**
+   - **Quality + FG: teto 1620p (75%)** (recomendado: o mais estável a 60 fps no PS5 Pro)
 3. No jogo, escolha o modo **Qualidade**.
 4. Envie `ff16/bin/ff16-fg-60.elf` pelo seu loader de payload antes de abrir o jogo.
 
@@ -31,8 +35,8 @@ O `Lossless.dll` não vem neste repositório nem no ELF. Ele é de um software p
 | Patch | Efeito |
 |---|---|
 | Frame generation: liberar 2 GiB de memoria | Diminui o pool de memória que o jogo reserva no boot, para sobrar espaço para o driver Vulkan e as texturas do LSFG. |
-| Quality + FG: teto 1620p (75%) | Limita só o teto da resolução dinâmica do modo Qualidade. Isso dá à GPU a folga de que o LSFG precisa ao andar. Foi a opção mais estável nos testes. |
-| Quality + FG: teto 1800p (83%) | Teto mais alto. Fica mais nítido, mas pode oscilar em cenas pesadas. |
+| **Quality + FG: teto 1620p (75%) (recomendado)** | Limita só o teto da resolução dinâmica do modo Qualidade. Isso dá à GPU a folga de que o LSFG precisa ao andar. **É a configuração recomendada: foi a mais estável nos testes, com 60 fps no PS5 Pro.** |
+| Quality + FG: teto 1800p (83%) | Teto mais alto. Fica mais nítido, mas foi menos estável que o de 1620p nos testes. |
 | Performance 1440p / 1080p fixo, Quality 1080p fixo 60 | Patches de resolução fixa sem frame generation, da primeira fase do projeto. |
 
 ## Como funciona
