@@ -992,6 +992,11 @@ static bool data_flag(const char *path)
 }
 static void game_fps_read(void)
 {
+#if G6_FF16
+    g_game_step = 0;
+    g_game_fps = 30, g_game_fps_why = "FINAL FANTASY XVI: Quality mode, 30 fps";
+    return;
+#endif
     g_game_step = *GT_STEP;
     if (g_game_step == GT_STEP_STOCK)
         g_game_fps = 30, g_game_fps_why = "no frame-rate patch: the game steps its world per frame, timed for 30 fps";
@@ -1076,6 +1081,9 @@ static bool g_step_ours = false;
 static uint64_t g_step_writes = 0, g_step_restores = 0;
 static void live_step(void)
 {
+#if G6_FF16
+    return;
+#endif
     if (sw_on("/data/ps5-fg/switches/nolivestep"))
         return;
     const int m = g_ival[IT_MODE];

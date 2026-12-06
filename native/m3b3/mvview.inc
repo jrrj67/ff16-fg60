@@ -215,6 +215,10 @@ static bool mv_snapshot(uint32_t words[3][8], uint64_t in[22])
 
 static bool mv_install_hook(void)
 {
+#if G6_FF16
+    flog("/data/ps5-fg/logs/ps5-worker.txt", "mvview: FINAL FANTASY XVI - no upscaler hook (MOTION and FSR3 need GTA VI's), LSFG only\n");
+    return false;
+#endif
     const uint64_t active = *(volatile uint64_t *)(uintptr_t)MV_ACTIVE_ADDR;
     const uint64_t vptr = mv_plausible(active) ? *(volatile uint64_t *)(uintptr_t)active : 0;
     const bool is_pssr = (vptr == MV_VT_PSSR);

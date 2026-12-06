@@ -1371,7 +1371,13 @@ static void mvfg_poll(void)
                             : "none recorded: the buffer test decides");
         }
         /* /data/ps5-fg/switches/hdr or ps5-fg-sdr: forced either way, the veto included */
+#if G6_FF16
+        /* FINAL FANTASY XVI: 2:10:10:10 display buffers in SDR and HDR alike (measured, 01.003.004);
+         * /data/ps5-fg/switches/sdr says otherwise */
+        const int forced = sw_on("/data/ps5-fg/switches/sdr") ? 0 : 1;
+#else
         const int forced = sw_on("/data/ps5-fg/switches/hdr") ? 1 : (sw_on("/data/ps5-fg/switches/sdr") ? 0 : -1);
+#endif
         /* (review of #42) kept while a registration is being recorded (reg -2): clearing it first let frame generation
          * run for one poll in the middle of a registration of a format the passes cannot read */
         if (reg != -2)
@@ -1459,13 +1465,23 @@ static void mvfg_poll(void)
     /* the generator: MOTION by default (2026-11-30: testers without the old opt-in flag were all on LSFG in SDR);
      * /data/ps5-fg/switches/lsfg picks LSFG (the menu's Generator row writes it). The old /data/ps5-fg/switches/mvfg flag only ever meant
      * MOTION, which is now the default anyway. */
+#if G6_FF16
+    const bool mvfg_flag = false; /* FINAL FANTASY XVI: LSFG only (no motion vectors) */
+#else
     const bool mvfg_flag = !sw_on("/data/ps5-fg/switches/lsfg");
+#endif
 #if G6_FSR3
     /* MOTION is off only while FSR3 actually runs: selected but not built (yet), or failed to build, MOTION stays on -
      * falling through to LSFG instead brought back its green frames in HDR (fsr3.inc polls first, fsr3_active) */
     const bool fsr3_on = fsr3_active();
 #endif
+#if G6_FF16
+    /* FINAL FANTASY XVI: its display buffers are 2:10:10:10 even in SDR, so LSFG reads and writes them as such by
+     * default; /data/ps5-fg/switches/lsfg-hdr-off turns it off */
+    const bool lsfg_hdr = !sw_on("/data/ps5-fg/switches/lsfg-hdr-off");
+#else
     const bool lsfg_hdr = sw_on("/data/ps5-fg/switches/lsfg-hdr"); /* opt-in */
+#endif
     if (lsfg_hdr != g_fg_lsfg_hdr)
     {
         g_fg_lsfg_hdr = lsfg_hdr;
@@ -1892,6 +1908,9 @@ static bool g_es_fb = false;
 static volatile uint64_t g_es_fb_noroom = 0, g_es_fb_unread = 0;
 static void es_fallback_insert(void)
 {
+#if G6_FF16
+    return;
+#endif
     if (!g_es_fb || !g_es_on)
         return;
     const uint64_t fr = g_es_next_frame;
@@ -1947,6 +1966,10 @@ static void es_fallback_insert(void)
 /* the worker thread, once: both GOT slots must already point into a system library (PSSR has run) */
 static void es_install(void)
 {
+#if G6_FF16
+    flog("/data/ps5-fg/logs/ps5-worker.txt", "early snapshot: not for FINAL FANTASY XVI\n");
+    return;
+#endif
     const char *const L = "/data/ps5-fg/logs/ps5-worker.txt";
     {
         const uint64_t act = *(volatile uint64_t *)(uintptr_t)MV_ACTIVE_ADDR;
@@ -1988,6 +2011,10 @@ static void es_install(void)
 /* is frame seq+1's snapshot expected early? (one arrived for one of the last frames) */
 static bool es_early(uint64_t seq)
 {
+#if G6_FF16
+    (void)seq;
+    return false;
+#endif
     const uint64_t hit = g_es_last_hit;
     return g_es_on && g_es_hooked && hit != 0 && hit + 4 >= seq + 1;
 }

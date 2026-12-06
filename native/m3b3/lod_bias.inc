@@ -28,6 +28,10 @@ static uint32_t g_lb_saved_mode = 0;
 /* the apply hook (mvview.inc), right before the original apply */
 static void lb_apply_before(uint64_t b)
 {
+#if G6_FF16
+    (void)b;
+    return;
+#endif
     if (b != MV_OBJ_FALLBACK || !mv_plausible(b))
         return;
     volatile uint32_t *const mode = (volatile uint32_t *)(uintptr_t)(b + 0xa8);

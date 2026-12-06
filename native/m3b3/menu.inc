@@ -29,7 +29,13 @@
 #include "menu_draw.h"
 #define G6_HAS_MENU 1 /* lsfg_test.cpp: give the menu its memory at bring-up */
 
+#if G6_FF16
+#define MENU_PAD_GOT (GAME_BASE + 0x1bbae90ull) /* FF16 01.003.004: scePadReadState GOT (libScePad NID YndgXqQVV7c) */
+#define MENU_IMAGE_END 0x2cc8000ull
+#else
 #define MENU_PAD_GOT (GAME_BASE + 0xa3ea780ull) /* scePadReadState */
+#define MENU_IMAGE_END 0xe7c8000ull
+#endif
 #define MB_OPTIONS 0x8u
 #define MB_UP 0x10u
 #define MB_RIGHT 0x20u
@@ -2110,7 +2116,7 @@ static void menu_install(void)
     md_init_tiling();
     g_menu_install_t = tsc();
     const uint64_t cur = *(volatile uint64_t *)(uintptr_t)MENU_PAD_GOT;
-    if (!cur || (cur >= GAME_BASE && cur < GAME_BASE + 0xe7c8000ull))
+    if (!cur || (cur >= GAME_BASE && cur < GAME_BASE + MENU_IMAGE_END))
     {
         g_menu_hook_rc = 1; /* not a library address: leave it */
     }

@@ -112,6 +112,8 @@ if [ "$G6_FSR3" = 1 ] && [ "$G6_MVFG" != 1 ]; then
   exit 1
 fi
 echo "#define G6_FSR3 $G6_FSR3" >> /tmp/g6_build_config.h
+# G6_FF16=1 (this branch's default): FINAL FANTASY XVI - none of GTA VI's game hooks, LSFG with 10-bit buffers
+echo "#define G6_FF16 ${G6_FF16:-1}" >> /tmp/g6_build_config.h
 # G6_PROF=1 (dev builds only, off by default): /data/ps5-fg/switches/prof-<name> leaves parts of the block out, to measure them
 echo "#define G6_PROF ${G6_PROF:-0}" >> /tmp/g6_build_config.h
 cp "$M3/mvfg.inc" /tmp/mvfg.inc           # motion-vector frame generation (included only with G6_MVFG=1)

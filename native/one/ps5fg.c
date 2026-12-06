@@ -385,7 +385,7 @@ static int one_cave_compute(pid_t pid, uintptr_t base); /* cave.inc: where our c
 #include "sensors.inc" /* the stats overlay's readings (the auto-launcher's, or ours: stay_for_sensors) */
 #endif
 
-#if !ONE_60 && !ONE_CONTROL
+#if !ONE_60 && !ONE_CONTROL && 0 /* FF16 port: GTA VI's published inputs, not used */
 #include "inputs_report.inc"
 #endif
 
@@ -869,7 +869,7 @@ int main(void) {
     if (r == 0 || r == 5)
         sensors_start(pid);
 #endif
-#if !ONE_60 /* the 30->60 module has no apply hook to publish the inputs */
+#if !ONE_60 && 0 /* FF16 port: no upscaler apply hook (GTA VI's), so no inputs are published */
     if (r == 0 || r == 5)
         report_inputs(pid, base);
 #endif

@@ -601,6 +601,9 @@ static uint64_t dcbp_seg_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, ui
 /* the eboot's 84 AGC import slots (GOT 0xa3eb460 .. 0xa3eb6f8): which are resolved, i.e. which the game calls */
 static void dcbp_log_agc_slots(void)
 {
+#if G6_FF16
+    return;
+#endif
     char line[4096];
     size_t n = 0;
     int resolved = 0;
@@ -1168,6 +1171,10 @@ static void dcbp_write(const char *path, const void *p, size_t n)
 /* arm a capture (the switch, or mvfg's UI layer search: automatic, no files written); false: not armed (said why) */
 static bool dcbp_arm(bool automatic)
 {
+#if G6_FF16
+    (void)automatic;
+    return false;
+#endif
     if (!sceKernelQueryMemoryProtection)
     {
         flog("/data/ps5-fg/logs/ps5-worker.txt", "dcbprobe: not available (sceKernelQueryMemoryProtection missing) - no dump\n");
