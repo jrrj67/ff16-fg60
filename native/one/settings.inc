@@ -1,6 +1,6 @@
 /* settings.inc (included by ps5fg.c) - every switch in one readable file, /data/ps5-fg/settings.txt.
  *
- * A switch is still an entry /data/ps5-fg-<name> (on while it exists): about 20 source files read them, here and in
+ * A switch is still an entry /data/ps5-fg/switches/<name> (on while it exists): about 20 source files read them, here and in
  * the module inside the game, and the in-game menu writes them. None of that changes. This file only keeps one text
  * file in step with those entries, so a person can see what is on and change it by editing one file.
  *
@@ -17,7 +17,7 @@
  *      (a line whose switch has the same state in both files is left alone). That matters: the file is as old as the
  *      last start, and the in-game menu may have changed other switches since; applying the whole file would undo the
  *      menu's changes. No settings.applied at all: every line of the file is applied.
- *        on:  the folder /data/ps5-fg-<name> is made if it is missing (a folder, as the menu, the profiles and the PC
+ *        on:  the folder /data/ps5-fg/switches/<name> is made if it is missing (a folder, as the menu, the profiles and the PC
  *             tools make them - the PC tools list and clear folders only);
  *        off: the entry is removed if it is an empty folder or an empty file. A folder with files in it, a file with
  *             content, a link: left alone and said so.
@@ -25,7 +25,7 @@
  *      switch found - and the same bytes go to settings.applied. So the menu's changes show up at the next start.
  *
  * Safety (this runs with high rights): a name is [a-z0-9.-], at most 48 characters, never with ".." - so a path is
- * always exactly /data/ps5-fg-<name>, nothing above or below it. Logs, lock files, the launcher's own markers and the
+ * always exactly /data/ps5-fg/switches/<name>, nothing above or below it. Logs, lock files, the launcher's own markers and the
  * data folders (st_not_switch) are never made, removed or listed.
  *
  * ST_ROOT, ST_DIR and ST_XML_LIST exist for the host test (tests/settings_test.c). */
@@ -34,13 +34,13 @@
 #include "game_patches.h"
 
 #ifndef ST_ROOT
-#define ST_ROOT "/data"
+#define ST_ROOT "/data/ps5-fg/switches"
 #endif
 #ifndef ST_DIR
 #define ST_DIR "/data/ps5-fg"
 #endif
 #ifndef ST_XML_LIST
-#define ST_XML_LIST "/data/ps5-framegen-logs/ps5-fg-xml-list.txt" /* the players' XML entries, as user_patches.inc lists them */
+#define ST_XML_LIST "/data/ps5-fg/logs/ps5-fg-xml-list.txt" /* the players' XML entries, as user_patches.inc lists them */
 #endif
 #define ST_NAME_MAX 48
 #define ST_MAX 320               /* switches listed */
@@ -54,7 +54,7 @@ static const char *const ST_GROUPS[ST_G_N] = {"Mode and generator", "Picture", "
                                               "Game patches",       "Your XML patches", "Overlay and launcher",
                                               "Diagnostics",        "Other"};
 
-/* The switches the code reads or writes (grep "/data/ps5-fg-" in native/), each with what its own comment or the
+/* The switches the code reads or writes (grep "/data/ps5-fg/switches/" in native/), each with what its own comment or the
  * README says it does. The game patches' own switches (patch-<id>) are not here: they come from game_patches.h. */
 static const struct {
     uint8_t group;
@@ -78,12 +78,19 @@ static const struct {
     {ST_G_MODE, "nosuspend", "driver speed switch: no suspend point after each submission step"},
     {ST_G_MODE, "nolivestep", "the frame-rate lock no longer follows a Mode changed during play"},
     /* m3b3/mvfg.inc, post_rcas.inc */
-    {ST_G_PICTURE, "hudalways", "HUD boxes (minimap, compass) always on, the minimap's full rectangle"},
+    {ST_G_PICTURE, "hudalways", "HUD boxes (minimap, compass) always on, the minimap's own panel shape"},
     {ST_G_PICTURE, "huddetect", "old opt-in, the default now: HUD boxes only while the minimap / compass is seen"},
     {ST_G_PICTURE, "nohudmask", "the fixed HUD rectangles (minimap, compass) off"},
     {ST_G_PICTURE, "nohudextra", "the extra HUD rectangles (status bars, money, vehicle name) off"},
     {ST_G_PICTURE, "noguard", "Character guard off (the player from the real frame inside her outline)"},
     {ST_G_PICTURE, "noheadfix", "the guard's head fix off (LSFG only)"},
+    {ST_G_PICTURE, "noshadowedge", "the shadow edge fix off (MOTION and FSR3: the road held still in a band around a car's shadow)"},
+    {ST_G_PICTURE, "noshadowhold", "MOTION without r18's shadow hold (the car's shadow under the bumper at speed)"},
+    {ST_G_PICTURE, "nostillmean", "MOTION without the still-pixel mean and r5's blend where the UI is known"},
+    {ST_G_PICTURE, "motion-nofillfix", "MOTION without #182's fill_fix (holes by frame A's own vectors)"},
+    {ST_G_PICTURE, "notemporal", "MOTION without r17's temporal check"},
+    {ST_G_PICTURE, "noexitfix", "MOTION and FSR3 without TEST 5O's exit-band fix (the screen's bottom edge at speed)"},
+    {ST_G_PICTURE, "exitdebug", "MOTION and FSR3: the exit band tinted (green kept, yellow thrown out, orange old band, blue other holes)"},
     {ST_G_PICTURE, "nouimask", "UI masks off"},
     {ST_G_PICTURE, "uimaskdebug", "UI masks shown: masked pixels magenta in the generated frames"},
     {ST_G_PICTURE, "nouimotion", "UI motion off: all UI is held, none moved with the world"},
@@ -110,15 +117,29 @@ static const struct {
     /* one/patches.inc, user_patches.inc; m3b3/loop_label_inline.inc (patch-120hz) */
     {ST_G_PATCH, "patch-120hz", "120 Hz output (the menu's Mode)"},
     {ST_G_PATCH, "patch-closefix-off", "leaves out \"Close game fix\" (on by default)"},
-    {ST_G_PATCH, "patch-pssr-35-off", "leaves out PSSR at 35 % with its jitter and texture bias (on by default on a Pro with PSSR)"},
+    {ST_G_PATCH, "patch-lightgfx-off", "Game patches > Lighter shadows: OFF - leaves out \"Lighter shadows\" (on by itself on a base PS5)"},
+    {ST_G_PATCH, "patch-pssr-35-off", "Upscaling > Upscaler: PSSR NATIVE - PSSR at the game's own size (no 35 %, its jitter or texture bias)"},
     {ST_G_PATCH, "patch-pssr-jitter-off", "leaves out the PSSR jitter patch (on by default on a Pro with PSSR)"},
     {ST_G_PATCH, "patch-pssr-lodbias-off", "leaves out the PSSR texture bias patch (on by default on a Pro with PSSR)"},
-    {ST_G_PATCH, "patch-ps5-preset-off", "leaves out the PS5 preset with PSSR (on by default on a Pro with PSSR)"},
+    {ST_G_PATCH, "patch-ps5-preset-off", "Upscaling > Graphics: PS5 PRO - the Pro's own graphics with PSSR or GAME TAA (default: the base PS5's preset)"},
     {ST_G_PATCH, "nopssr", "PSSR off on a Pro: the game's own upscaler at its own size"},
     {ST_G_PATCH, "allow-weather-fix", "lets the XML \"Weather fix\" run with frame generation (it crashed the game; for testing)"},
     {ST_G_PATCH, "allow-res-patches", "lets XML entries that set the frame rate, output size or render share run (the mod sets these; for testing)"},
     /* m3b3/menu.inc + one/sensors.inc, one/ps5fg.c, native/auto */
     {ST_G_OVERLAY, "stats", "the stats overlay"},
+    {ST_G_OVERLAY, "graph", "Tuning > Frame time graph: time between frames on screen, live; each hitch logged to ps5-fg-hitches.txt"},
+    /* the menu's look (m3b3/menu.inc menu_write_style): Triangle / Square on the open menu, one at a time */
+    {ST_G_OVERLAY, "menu-style-classic", "the in-game menu's look: CLASSIC (none of these on: REFINED)"},
+    {ST_G_OVERLAY, "menu-style-refined", "the in-game menu's look: REFINED"},
+    {ST_G_OVERLAY, "menu-style-tiles", "the in-game menu's look: TILES"},
+    {ST_G_OVERLAY, "menu-style-neon-max", "the in-game menu's look: NEON MAX"},
+    {ST_G_OVERLAY, "menu-style-sunset", "the in-game menu's look: SUNSET"},
+    {ST_G_OVERLAY, "menu-style-cyber", "the in-game menu's look: CYBER"},
+    {ST_G_OVERLAY, "menu-style-clean", "the in-game menu's look: CLEAN"},
+    {ST_G_OVERLAY, "menu-style-luxe", "the in-game menu's look: LUXE"},
+    {ST_G_OVERLAY, "menu-style-terminal", "the in-game menu's look: TERMINAL"},
+    {ST_G_OVERLAY, "menu-style-aurora", "the in-game menu's look: AURORA"},
+    {ST_G_OVERLAY, "menu-style-racing", "the in-game menu's look: RACING"},
     {ST_G_OVERLAY, "quiet", "no loading-step notifications on screen"},
     {ST_G_OVERLAY, "noauto", "Auto-launch OFF: launches run without frame generation until the launcher starts again"},
     {ST_G_OVERLAY, "nodbgwait", "frame generation loads at once even while a debugger payload (port 744) runs"},
@@ -128,7 +149,7 @@ static const struct {
     {ST_G_DIAG, "onecmd", "back to one command buffer in place of the ring (A/B)"},
     {ST_G_DIAG, "nobarrier", "driver: no barrier after each compute dispatch"},
     {ST_G_DIAG, "gate", "the chain gate (off by default: with the GPU saturated it never opened in time)"},
-    {ST_G_DIAG, "capture", "frame capture: the next frames shown go to /data/ps5-cap-*.raw (once per appearance)"},
+    {ST_G_DIAG, "capture", "frame capture: the next frames shown go to /data/ps5-fg/captures/ps5-cap-*.raw (once per appearance)"},
     {ST_G_DIAG, "replay", "the replay capture (native/tools/replay)"},
     {ST_G_DIAG, "dcbdump", "one dump of what the game submits to the GPU for a frame (the module removes it)"},
     {ST_G_DIAG, "testpad", "remote camera control for unattended tests (read when the module starts)"},
@@ -142,6 +163,7 @@ static const struct {
     {ST_G_DIAG, "off-copy", "Mode OFF / UNLOCKED: frames copied as before, not the game's own flip (live)"},
     {ST_G_DIAG, "noevenpace", "flip pacing: no even spreading when the game is slower than the display (live)"},
     {ST_G_DIAG, "noflipspace", "flip pacing off: a block's frames go out back to back as in v0.9 (live)"},
+    {ST_G_DIAG, "hitchdump", "test: the last 100 frames' times into ps5-fg-hitches.txt (graph on; once per appearance)"},
     {ST_G_DIAG, "fliptimes", "test: logs when each frame reached the screen (run file line \"flip times\", live)"},
     {ST_G_DIAG, "sharp1-hdr-off", "10-bit (HDR): sharpening per generated frame as before (live)"},
     {ST_G_DIAG, "lsfg-rawcheck", "self-test of the raw-view words: LSFG must look exactly as without them (live)"},
@@ -157,7 +179,7 @@ static const struct {
     {ST_G_DIAG, "fsr3-allbarriers", "FSR3: a barrier after every dispatch (live)"},
     {ST_G_DIAG, "fsr3-dbg", "FSR3: each pixel tinted by the branch that made it (live)"},
     {ST_G_DIAG, "fsr3-shadowmove", "FSR3 A/B: shadows on moving ground (compiled out on the console: changes nothing)"},
-    {ST_G_DIAG, "fsr3-fillfix", "FSR3 A/B: holes warped by their own vectors, wrong-motion samples thrown out (live)"},
+    {ST_G_DIAG, "fsr3-nofillfix", "FSR3: the old hole fill, without the car bumper fix (live; the fix is on by default)"},
 };
 /* a switch found in /data that is not in the list: its group by how its name starts */
 static const struct {
@@ -173,7 +195,7 @@ static const struct {
     {"fsr3-", ST_G_DIAG, ""},
 };
 
-/* Entries named ps5-fg-<something> that are NOT switches: the launcher's and the payload's own markers (made and
+/* Entries in the switches folder that are NOT switches: the launcher's and the payload's own markers (made and
  * removed by them: autoarm, auto-stop, guard), the data folders, a one-time profile request (profiles.inc removes its
  * folder itself), and every log, lock, list, image or package (by its ending). */
 static int st_not_switch(const char *name) {
@@ -209,9 +231,9 @@ static int st_name_ok(const char *name) {
     }
     return 1;
 }
-/* the one place a switch's path is made: always directly in ST_ROOT (callers pass a name st_name_ok accepted) */
+/* the one place a switch's path is made: always directly in ST_ROOT (/data/ps5-fg/switches) (callers pass a name st_name_ok accepted) */
 static void st_path(char *p, size_t cap, const char *name) {
-    snprintf(p, cap, "%s/ps5-fg-%s", ST_ROOT, name);
+    snprintf(p, cap, "%s/%s", ST_ROOT, name);
 }
 static int st_dir_empty(const char *path) {
     DIR *d = opendir(path);
@@ -505,9 +527,9 @@ static void st_collect(void) {
         return;
     }
     for (struct dirent *e; (e = readdir(d)) != NULL;) {
-        if (strncmp(e->d_name, "ps5-fg-", 7) != 0)
+        const char *name = e->d_name;
+        if (name[0] == '.')
             continue;
-        const char *name = e->d_name + 7;
         if (!st_name_ok(name) || st_not_switch(name))
             continue;
         char p[160];
