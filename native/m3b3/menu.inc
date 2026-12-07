@@ -664,7 +664,7 @@ static bool menu_upscaler_greyed(void)
  * (+0x4c, +0x50) - the fallback upscaler's, read as data; false: not known (PSSR runs, or not sized yet) */
 static bool menu_ups_sizes(uint32_t sz[4])
 {
-#if G6_MVVIEW
+#if G6_MVVIEW && !G6_FF16
     if (g_mv_pssr || !mv_plausible(MV_OBJ_FALLBACK))
         return false;
     for (int i = 0; i < 4; i++)
@@ -973,7 +973,7 @@ static void mp_save(void)
  * Read from the upscaler object (data) at every refresh, never from the game's code (execute-only). ---- */
 static int menu_out_now(void)
 {
-#if G6_MVVIEW
+#if G6_MVVIEW && !G6_FF16
     if (!mv_plausible(MV_OBJ_FALLBACK))
         return -1;
     const uint32_t post = *(const volatile uint32_t *)(uintptr_t)(MV_OBJ_FALLBACK + 0x94ull);
