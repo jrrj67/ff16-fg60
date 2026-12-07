@@ -343,12 +343,12 @@ static void do_frame(const label_slot &f, bool generate)
         gb_gen = gc_buffer((const void *)(uintptr_t)g_our_bufs[gen_index]);
         gb_out = gc_buffer(out);
         gpu = gb_src && gb_frame && gb_real && gb_gen && gb_out && !g_present_mapped;
+        /* the pair guard comes after the chain is submitted (step 3): the chain writes none of our display buffers,
+         * so the GPU generates while the guard waits for the pair to leave the screen; the display buffers are
+         * written by a second command buffer submitted after the guard (run 2026-12-07: the guard ahead of the chain
+         * waited on 327 of 1200 frames and pushed generated flips late) */
         if (gpu)
-        {
-            pair_guard((int32_t)f.handle);
-            guarded = true;
             g_gc_frames++;
-        }
     }
     if (generate && !gpu && px10 && !g_real10)
         generate = false; /* the CPU path needs the staging copy it could not get */
@@ -381,26 +381,11 @@ static void do_frame(const label_slot &f, bool generate)
         {
             if (gpu)
             {
-                /* the game's frame into LSFG's frame image (8-bit) and, unchanged, into the pair's real buffer */
+                /* the game's frame into the generator's frame image (8-bit) */
                 gc_dispatch(g_cmd, gb_src, gb_frame, px10 ? GC_TO8 : GC_COPY);
-                gc_dispatch(g_cmd, gb_src, gb_real, GC_COPY);
                 gc_barrier(g_cmd);
             }
             made = FG_RECORD(g_cmd);
-            if (gpu && made)
-            {
-                /* LSFG's generated frame into the pair's generated buffer (10-bit) */
-                gc_barrier(g_cmd);
-#if G6_MIHAWK
-                /* diagnostic: /data/ps5-fg/switches/mh-ring shows this frame's ring image (copy-in + copy-out, no network) */
-                struct stat mst;
-                const bool ring_only = stat("/data/ps5-fg/switches/mh-ring", &mst) == 0;
-                gc_dispatch(g_cmd, ring_only ? gb_frame : gb_out, gb_gen, px10 ? GC_TO10 : GC_COPY);
-#else
-                gc_dispatch(g_cmd, gb_out, gb_gen, px10 ? GC_TO10 : GC_COPY);
-#endif
-                gc_barrier(g_cmd);
-            }
             const VkResult end_rc = vkEndCommandBuffer(g_cmd);
             if (end_rc != VK_SUCCESS)
             {
@@ -436,7 +421,39 @@ static void do_frame(const label_slot &f, bool generate)
     if (!guarded)
         pair_guard((int32_t)f.handle);
     if (gpu && chain_submitted)
-        real_copied = true; /* the GPU copied it, first in the chain */
+    {
+        /* the pair is off screen: the real frame and the generated one into its display buffers, behind the chain on
+         * the same queue */
+        VkCommandBufferBeginInfo bi2 = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        bool ok2 = vkResetCommandBuffer(g_cmd2, 0) == VK_SUCCESS && vkBeginCommandBuffer(g_cmd2, &bi2) == VK_SUCCESS;
+        if (ok2)
+        {
+            gc_dispatch(g_cmd2, gb_src, gb_real, GC_COPY);
+            if (made)
+            {
+                /* LSFG's generated frame into the pair's generated buffer (10-bit) */
+                gc_barrier(g_cmd2);
+#if G6_MIHAWK
+                /* diagnostic: /data/ps5-fg/switches/mh-ring shows this frame's ring image (copy-in + copy-out, no network) */
+                struct stat mst;
+                const bool ring_only = stat("/data/ps5-fg/switches/mh-ring", &mst) == 0;
+                gc_dispatch(g_cmd2, ring_only ? gb_frame : gb_out, gb_gen, px10 ? GC_TO10 : GC_COPY);
+#else
+                gc_dispatch(g_cmd2, gb_out, gb_gen, px10 ? GC_TO10 : GC_COPY);
+#endif
+                gc_barrier(g_cmd2);
+            }
+            gc_barrier(g_cmd2);
+            ok2 = vkEndCommandBuffer(g_cmd2) == VK_SUCCESS;
+        }
+        VkSubmitInfo si2 = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        si2.commandBufferCount = 1;
+        si2.pCommandBuffers = &g_cmd2;
+        if (ok2 && vkQueueSubmit(g_queue, 1, &si2, VK_NULL_HANDLE) == VK_SUCCESS)
+            real_copied = true;
+        else
+            made = false; /* the real frame then goes by the CPU below; no generated flip */
+    }
     /* FF16: the real frame (10-bit staging copy) into its buffer while the chain runs on the GPU */
     else if (!gpu && generate && frame && px10_on())
     {
