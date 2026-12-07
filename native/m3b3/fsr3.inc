@@ -744,7 +744,11 @@ static bool fsr3_active(void)
 }
 static void fsr3_poll(void)
 {
+#if G6_FF16
+    const bool flag = false; /* FINAL FANTASY XVI: FSR3 needs the game's motion vectors (GTA VI's upscaler hook) */
+#else
     const bool flag = sw_on("/data/ps5-fg/switches/fsr3");
+#endif
     if (flag && !g_fsr3_tried && g_fsr3_dev != VK_NULL_HANDLE)
     {
         g_fsr3_tried = true;
