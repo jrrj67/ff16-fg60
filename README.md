@@ -1,4 +1,4 @@
-# FINAL FANTASY XVI a 60 fps no PS5 Pro (v1)
+# FINAL FANTASY XVI a 60 fps no PS5 Pro (v1.1)
 
 Frame generation LSFG para FINAL FANTASY XVI. O jogo roda no modo Qualidade a 30 fps reais e o LSFG gera os quadros intermediários até 60 fps.
 
@@ -43,18 +43,19 @@ O `Lossless.dll` não vem neste repositório nem no ELF. Ele é de um software p
 ## Como funciona
 
 - O payload engancha `sceAgcDcbSetFlip` e `RegisterBuffers2` do jogo e registra buffers próprios de 4K para os quadros gerados.
-- Os buffers do jogo são 2:10:10:10, mesmo em SDR. A CPU converte para 8 bits antes do LSFG e devolve o resultado em 10 bits.
+- Os buffers do jogo são 2:10:10:10, mesmo em SDR. A GPU converte para 8 bits antes do LSFG e devolve o resultado em 10 bits.
+- Desde a v1.1, todas as cópias de quadro e as conversões rodam na GPU, no mesmo comando do LSFG (`native/m3b3/gpucopy.inc`). Na v1 elas rodavam na CPU e causavam stutter ao girar a câmera. Para voltar às cópias na CPU, crie a pasta `/data/ps5-fg/switches/cpucopy` pelo FTP.
 - A estimativa de movimento do LSFG roda em 0,5 de escala (`G6_FLOW_SCALE`) para caber no orçamento de 16,6 ms.
-- Os logs ficam em `/data/ps5-framegen-logs/` (`ps5-lsfg-run.txt` e `ps5-drv-err.txt`).
+- Os logs ficam em `/data/ps5-fg/logs/` (`ps5-lsfg-run.txt` e `ps5-drv-err.txt`).
 
 O código específico deste port está em `native/m3b3/lsfg_test.cpp`, `native/m3b3/loop_label_paced.inc` e `native/one/`.
 
 ## Pegar os logs para debug
 
-Os logs ficam em `/data/ps5-framegen-logs/` no console. Este script de PowerShell baixa todos por FTP para a pasta `ff16-logs` na sua Área de Trabalho. Troque o IP em `$ps5` pelo do seu PS5 e a porta pela do seu servidor FTP, se for outra.
+Os logs ficam em `/data/ps5-fg/logs/` no console (a v1.0 usava `/data/ps5-framegen-logs/`). O resumo completo também fica em `/data/ps5-fg/report.zip`. Este script de PowerShell baixa todos por FTP para a pasta `ff16-logs` na sua Área de Trabalho. Troque o IP em `$ps5` pelo do seu PS5 e a porta pela do seu servidor FTP, se for outra.
 
 ```powershell
-$ps5="192.168.0.146:2121";$h="ftp://$ps5/data/ps5-framegen-logs/";$d="$env:USERPROFILE\Desktop\ff16-logs";mkdir $d -Force|Out-Null;"ps5-fg-loader.txt","ps5-fg-loader-prev.txt","ps5-worker.txt","ps5-lsfg-run.txt","ps5-lsfg-stdout.txt","ps5-lsfg-step.txt","ps5-lsfg-dbg.txt","ps5-lsfg-heap.txt","ps5-lsfg-agc.txt","ps5-chain.txt","ps5-hang.txt","ps5-timing.txt","ps5-drv-err.txt"|%{curl.exe -s -o "$d\$_" "$h$_";$_}
+$ps5="192.168.0.146:2121";$h="ftp://$ps5/data/ps5-fg/logs/";$d="$env:USERPROFILE\Desktop\ff16-logs";mkdir $d -Force|Out-Null;"ps5-fg-loader.txt","ps5-fg-loader-prev.txt","ps5-worker.txt","ps5-lsfg-run.txt","ps5-lsfg-stdout.txt","ps5-lsfg-step.txt","ps5-lsfg-dbg.txt","ps5-lsfg-heap.txt","ps5-lsfg-agc.txt","ps5-chain.txt","ps5-hang.txt","ps5-timing.txt","ps5-drv-err.txt"|%{curl.exe -s -o "$d\$_" "$h$_";$_}
 ```
 
 A lista de arquivos é fixa porque o servidor FTP do console não aceita listagem (`NLST`). Os que não existirem na sessão ficam vazios ou não são criados. Os mais úteis são `ps5-lsfg-run.txt` (fps real e gerado), `ps5-fg-loader.txt` (início do payload) e `ps5-drv-err.txt` (erros do driver Vulkan).
