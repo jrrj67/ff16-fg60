@@ -30,6 +30,7 @@ struct mh_img
 static bool g_mh_ready = false;
 static bool g_mh_layouts_done = false;
 static uint64_t g_mh_count = 0, g_mh_made = 0;
+static bool g_mh_classic = false, g_mh_nopick = false; /* v2.1: the last chain used v2's blend (mh-classic) */
 static mh_img g_mh_imgs[MH_NIMAGES] = {};
 static mh_img g_mh_ring[2] = {};
 static mh_img g_mh_out = {};
@@ -348,6 +349,13 @@ static bool mh_record(VkCommandBuffer cmd)
     g_mh_count++;
     if (!generate)
         return false;
+    /* v2.1: the anti-ghosting final_C (text kept in place, one frame where the warps disagree) is the default;
+     * /data/ps5-fg/switches/mh-classic gives v2's blend back (push word 6, "crisp": 0 new, 7 v2) */
+    struct stat cst;
+    const bool classic = stat("/data/ps5-fg/switches/mh-classic", &cst) == 0;
+    const bool nopick = !classic && stat("/data/ps5-fg/switches/mh-nopick", &cst) == 0; /* text fix only (crisp 8) */
+    g_mh_classic = classic;
+    g_mh_nopick = nopick;
     for (uint32_t p = 0; p < MH_NPASSES; p++)
     {
         const mh_pass &ps = MH_PASSES[p];
@@ -355,7 +363,11 @@ static bool mh_record(VkCommandBuffer cmd)
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_mh_pipe[ps.kernel]);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_mh_pl[ps.kernel], 0, 1, &g_mh_set[slot][p], 0,
                                 nullptr);
-        vkCmdPushConstants(cmd, g_mh_pl[ps.kernel], VK_SHADER_STAGE_COMPUTE_BIT, 0, kd.push_bytes, ps.push);
+        uint32_t push[9];
+        memcpy(push, ps.push, sizeof(push));
+        if ((classic || nopick) && strcmp(kd.name, "final_C") == 0)
+            push[6] = classic ? 7 : 8;
+        vkCmdPushConstants(cmd, g_mh_pl[ps.kernel], VK_SHADER_STAGE_COMPUTE_BIT, 0, kd.push_bytes, push);
         vkCmdDispatch(cmd, ps.gx, ps.gy, 1);
         mh_barrier(cmd);
     }
@@ -365,6 +377,7 @@ static bool mh_record(VkCommandBuffer cmd)
 
 static void mh_counters_append(void)
 {
-    flog("/data/ps5-fg/logs/ps5-lsfg-run.txt", "mihawk: %s | frames %llu generated %llu\n",
-         g_mh_ready ? "ready" : "NOT READY", (unsigned long long)g_mh_count, (unsigned long long)g_mh_made);
+    flog("/data/ps5-fg/logs/ps5-lsfg-run.txt", "mihawk: %s | frames %llu generated %llu | final %s\n",
+         g_mh_ready ? "ready" : "NOT READY", (unsigned long long)g_mh_count, (unsigned long long)g_mh_made,
+         g_mh_classic ? "v2 (mh-classic)" : g_mh_nopick ? "text only (mh-nopick)" : "anti-ghosting v2.1");
 }
