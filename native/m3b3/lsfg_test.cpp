@@ -312,7 +312,7 @@ static inline uint64_t game_buf(uint32_t i)
 {
     return ((volatile struct reg_shared *)REG_STRUCT_ADDR)->game_bufs[i & 1u];
 }
-static uint64_t g_our_bufs[4] = {0, 0, 0, 0};
+static uint64_t g_our_bufs[6] = {0, 0, 0, 0, 0, 0}; /* teste8: 6 with NBUF=6 (three pairs), else the last 2 stay 0 */
 static uint64_t g_our_start = 2;
 static uint64_t g_buf_bytes = BUF_BYTES_EXPECTED;
 static bool g_loop_ready = false;
@@ -2167,8 +2167,8 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
             }
             usleep(500000);
         }
-        for (int i = 0; i < 4; i++)
-            g_our_bufs[i] = reg->buf_virt[i];
+        for (int i = 0; i < 6; i++)
+            g_our_bufs[i] = i < 4 || (uint64_t)i < reg->nbuf ? reg->buf_virt[i] : 0;
         g_our_start = reg->our_start;
         g_buf_bytes = reg->buf_bytes;
         g_reg_handle = (int32_t)reg->last[0]; /* handle, set, start, count, attr of the game's call */

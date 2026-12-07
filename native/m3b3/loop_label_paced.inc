@@ -49,8 +49,11 @@ static int64_t g_pending_max = 0;
 /* teste5: the guard knows which flips are newer than the pair's last one (g_flip_count - g_pair_last_flip) and which
  * buffer is on screen (the status's currentBuffer, st[7] low half) - it waits only while the pair is still queued or
  * shown, not whenever more than 1 flip is queued (teste4: 1072 of 1500 frames waited) */
-static uint64_t g_flip_count = 0, g_pair_last_flip[2] = {0, 0};
-static bool g_pair_flipped[2] = {false, false};
+static uint64_t g_flip_count = 0, g_pair_last_flip[3] = {0, 0, 0};
+static bool g_pair_flipped[3] = {false, false, false};
+/* teste8: three pairs when the payload registered 6 buffers of ours: the pair a frame writes was last flipped three
+ * frames ago, so it has left the screen by the time its next frame arrives (teste7: the guard waited up to 30 ms) */
+static uint64_t pair_count(void) { return g_our_bufs[4] && g_our_bufs[5] ? 3 : 2; }
 static uint64_t g_guard_wait_ns = 0, g_guard_cur_hits = 0, g_guard_strict = 0;
 static int32_t g_cur_buf_last = -9;
 static uint64_t g_slow_frames = 0, g_behind = 0;
@@ -540,7 +543,7 @@ static void do_frame(const label_slot &f, bool generate)
     /* v1.1: the copies on the GPU, in the chain's command buffer (gpucopy.inc). The pair and its guard come first:
      * the GPU writes both of the pair's display buffers. */
     const bool px10 = px10_on();
-    const uint64_t pair = (g_pair++) & 1;
+    const uint64_t pair = (g_pair++) % pair_count();
     const uint64_t gen_index = pair * 2, real_index = pair * 2 + 1;
     bool gpu = false;
     bool guarded = false;
