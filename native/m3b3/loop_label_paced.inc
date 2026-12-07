@@ -174,15 +174,17 @@ static bool px10_on(void)
     {
         struct stat st;
         g_px10 = stat("/data/ps5-fg/switches/8bit", &st) == 0 ? 0 : 1;
+        /* the 10-bit staging copy serves only the CPU copies: without it (MihawkGen run 2026-12-07: malloc of 33 MB
+         * failed once LSFG's backend was not created) the buffers are still 10-bit and the GPU copies convert them; a
+         * frame the CPU would have to copy is then shown without generation (do_frame) */
         if (g_px10)
         {
             void *raw = malloc((size_t)g_buf_bytes + 64);
             g_real10 = raw ? (void *)(((uintptr_t)raw + 63) & ~(uintptr_t)63) : nullptr;
-            if (!g_real10)
-                g_px10 = 0;
         }
-        flog("/data/ps5-fg/logs/ps5-worker.txt", "pixel format: %s\n",
-             g_px10 ? "2:10:10:10 buffers (converted for LSFG)" : "8:8:8:8 buffers (or no staging memory)");
+        flog("/data/ps5-fg/logs/ps5-worker.txt", "pixel format: %s%s\n",
+             g_px10 ? "2:10:10:10 buffers (converted for the generator)" : "8:8:8:8 buffers (switches/8bit)",
+             g_px10 && !g_real10 ? ", no CPU staging copy (GPU copies only)" : "");
     }
     return g_px10 == 1;
 }
@@ -348,6 +350,8 @@ static void do_frame(const label_slot &f, bool generate)
             g_gc_frames++;
         }
     }
+    if (generate && !gpu && px10 && !g_real10)
+        generate = false; /* the CPU path needs the staging copy it could not get */
     if (generate && !gpu)
         g_gc_cpu_frames++;
     if (generate && !gpu)
