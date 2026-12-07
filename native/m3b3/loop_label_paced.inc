@@ -387,7 +387,14 @@ static void do_frame(const label_slot &f, bool generate)
             {
                 /* LSFG's generated frame into the pair's generated buffer (10-bit) */
                 gc_barrier(g_cmd);
+#if G6_MIHAWK
+                /* diagnostic: /data/ps5-fg/switches/mh-ring shows this frame's ring image (copy-in + copy-out, no network) */
+                struct stat mst;
+                const bool ring_only = stat("/data/ps5-fg/switches/mh-ring", &mst) == 0;
+                gc_dispatch(g_cmd, ring_only ? gb_frame : gb_out, gb_gen, px10 ? GC_TO10 : GC_COPY);
+#else
                 gc_dispatch(g_cmd, gb_out, gb_gen, px10 ? GC_TO10 : GC_COPY);
+#endif
                 gc_barrier(g_cmd);
             }
             const VkResult end_rc = vkEndCommandBuffer(g_cmd);
@@ -440,6 +447,26 @@ static void do_frame(const label_slot &f, bool generate)
     const uint64_t t2 = tsc();
     if (made)
         g_generated++;
+#if G6_MIHAWK
+    /* diagnostic: the same words in each buffer of the chain, for the first generated frames and then every ~20 s */
+    if (gpu && made && (g_mh_made <= 3 || (g_mh_made % 600) == 0))
+    {
+        const void *bufs[5] = {src, frame, FG_OUTPUT_MAPPED(), (const void *)(uintptr_t)g_our_bufs[gen_index],
+                               (const void *)(uintptr_t)g_our_bufs[real_index]};
+        static const char *const names[5] = {"game", "ring", "out", "gen", "real"};
+        flog(MH_LOG, "mihawk px: frame %llu px10 %d\n", (unsigned long long)g_mh_made, px10 ? 1 : 0);
+        for (int b = 0; b < 5; b++)
+        {
+            const uint32_t *w = (const uint32_t *)bufs[b];
+            const size_t at = (size_t)(g_buf_bytes / 2) & ~(size_t)63;
+            ps5vk_flush_cpu_cache((const uint8_t *)w + at, 64);
+            ps5vk_flush_cpu_cache(w, 64);
+            const uint32_t *m = (const uint32_t *)((const uint8_t *)w + at);
+            flog(MH_LOG, "  %-4s %p: %08x %08x %08x %08x | mid %08x %08x %08x %08x\n", names[b], (const void *)w, w[0],
+                 w[1], w[2], w[3], m[0], m[1], m[2], m[3]);
+        }
+    }
+#endif
 
     if (made)
     {
