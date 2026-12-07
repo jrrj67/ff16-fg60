@@ -1,0 +1,30 @@
+#version 450
+// FF16 v2.1 (teste10): nn_downsample (4x4 taps to the working size) with the frames pre-aligned by the camera's global
+// shift (gm.comp): the previous frame read at x - G/2, the current at x + G/2, so the network sees the two frames meeting
+// in the middle and only has to find what is left of a fast turn (parallax, the character). final_C adds -G/2 and +G/2
+// back to its flows. The shift is used only where gm.comp is confident (same test as in final_C).
+// SPDX-License-Identifier: GPL-3.0-or-later
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D frame;
+layout(binding = 1, rgba16f) uniform writeonly image2D result;
+layout(binding = 2) uniform sampler2D globalState;
+layout(push_constant) uniform Params { ivec2 size; int side; } params;   // side: -1 the previous frame, +1 the current
+
+vec2 preShift(sampler2D g, ivec2 full)
+{
+	const vec4 s = texelFetch(g, ivec2(0), 0);
+	return (s.z > 0.05 && dot(s.xy, s.xy) >= 16.0) ? s.xy / vec2(full) : vec2(0.0);
+}
+
+void main()
+{
+	const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(p, params.size)))
+		return;
+	const vec2 off = 0.5 * float(params.side) * preShift(globalState, textureSize(frame, 0));
+	vec3 sum = vec3(0.0);
+	for (int j = 0; j < 4; j++)
+		for (int i = 0; i < 4; i++)
+			sum += textureLod(frame, (vec2(p) + (vec2(i, j) + 0.5) / 4.0) / vec2(params.size) + off, 0.0).rgb;
+	imageStore(result, p, vec4(sum / 16.0, 1.0));
+}

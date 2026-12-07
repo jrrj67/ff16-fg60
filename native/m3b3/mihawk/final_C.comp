@@ -154,8 +154,11 @@ void main()
 		const vec2 px = 1.0 / vec2(params.size);
 		const vec2 o1 = vec2(3.0, 2.0) * px;
 		const vec2 o2 = vec2(-2.0, 3.0) * px;
-		const vec2 f0 = flow.xy / params.working;
-		const vec2 f1 = flow.zw / params.working;
+		// teste10: the network saw the frames pre-aligned by the global shift (downs.comp): its flows are relative to it
+		const vec4 gpre = texelFetch(globalState, ivec2(0), 0);
+		const vec2 pre = (gpre.z > 0.05 && dot(gpre.xy, gpre.xy) >= 16.0) ? 0.5 * gpre.xy / vec2(params.size) : vec2(0.0);
+		const vec2 f0 = flow.xy / params.working - pre;
+		const vec2 f1 = flow.zw / params.working + pre;
 		const vec3 w0 = textureLod(frame0, uv + f0, 0.0).rgb;
 		const vec3 w1 = textureLod(frame1, uv + f1, 0.0).rgb;
 		vec3 c = mix(w1, w0, m);

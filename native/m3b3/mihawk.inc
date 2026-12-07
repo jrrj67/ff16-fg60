@@ -423,6 +423,8 @@ static bool mh_record(VkCommandBuffer cmd)
                                 nullptr);
         uint32_t push[9];
         memcpy(push, ps.push, sizeof(push));
+        if (classic && strcmp(kd.name, "downs") == 0)
+            push[2] = 0; /* mh-classic: v2's network input, not pre-aligned */
         if ((classic || nopick) && strcmp(kd.name, "final_C") == 0)
             push[6] = classic ? 7 : 8;
         else if (strcmp(kd.name, "final_C") == 0)
@@ -439,7 +441,7 @@ static void mh_counters_append(void)
 {
     flog("/data/ps5-fg/logs/ps5-lsfg-run.txt", "mihawk: %s | frames %llu generated %llu | final %s\n",
          g_mh_ready ? "ready" : "NOT READY", (unsigned long long)g_mh_count, (unsigned long long)g_mh_made,
-         g_mh_classic ? "v2 (mh-classic)" : g_mh_nopick ? "text only (mh-nopick)" : "v2 blend + global camera shift (v2.1 teste9)");
+         g_mh_classic ? "v2 (mh-classic)" : g_mh_nopick ? "text only (mh-nopick)" : "v2 blend + global camera shift (v2.1 teste10)");
     flog("/data/ps5-fg/logs/ps5-lsfg-run.txt",
          "turn metric (no pause): threshold %u, %llu frames paused, max change %u | change histogram (4-level bins, last 64+): "
          "%llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu\n",

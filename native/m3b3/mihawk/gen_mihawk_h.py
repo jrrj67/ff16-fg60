@@ -47,6 +47,15 @@ kernels.append("gmt")
 passes.insert(_fi + 1, (len(kernels) - 1, 4, 1, 16, 9, "SSSI", [-1, -2, GM_IMG, GMT_IMG, 0, 0, 0, 0], [0] * 9))
 _img[7] = GMT_IMG
 passes[_fi + 2] = (_k, 8, _np, _gx, _gy, _ty + "SS", _img, _push)
+# teste10: gm first, and the two downsamples read the frames pre-aligned by its shift (downs.comp)
+_gm = passes.pop(_fi)
+passes.insert(0, _gm)
+kernels.append("downs")
+for _i, _p in enumerate(passes):
+    if kernels[_p[0]] == "down" and _p[6][0] in (-1, -2):
+        _side = 0xffffffff if _p[6][0] == -1 else 1
+        passes[_i] = (len(kernels) - 1, 3, 3, _p[3], _p[4], "SIS", [_p[6][0], _p[6][1], GM_IMG, 0, 0, 0, 0, 0],
+                      [_p[7][0], _p[7][1], _side] + [0] * 6)
 
 # ---- shaders
 def compile_glsl(name, edit=None):
@@ -81,6 +90,7 @@ spv = {
     "rcas": compile_glsl("rcas.comp"),
     "gm": compile_glsl("gm.comp"),
     "gmt": compile_glsl("gmt.comp"),
+    "downs": compile_glsl("downs.comp"),
 }
 SHADERS = list(spv)
 # per kernel name: shader, push bytes, spec constants (LPZ compile.sh)
@@ -98,6 +108,8 @@ def kernel_info(name):
         return f"conv{spec[5]}", 16, spec
     if name.startswith("final_"):
         return "final", 36, []
+    if name == "downs":
+        return "downs", 12, []
     if name == "gmt":
         return "gmt", 4, []
     if name == "gm":
@@ -113,7 +125,7 @@ FMT = {71: "VK_FORMAT_R16G16B16A16_SFLOAT", 56: "VK_FORMAT_R8G8B8A8_UNORM"}
 max_img = max(i for p in passes for i in p[6][: p[1]] if i >= 0)
 
 src_hash = hashlib.sha256(b"".join((HERE / f).read_bytes() for f in
-                                   ["pipe.h", "nn_conv_ps5.comp", "nn_prep_ns.comp", "final_C.comp", "rcas.comp", "gm.comp", "gmt.comp",
+                                   ["pipe.h", "nn_conv_ps5.comp", "nn_prep_ns.comp", "final_C.comp", "rcas.comp", "gm.comp", "gmt.comp", "downs.comp",
                                     "nn_downsample.comp.spv", "nn_pool.comp.spv", "nn_update.comp.spv"])).hexdigest()[:16]
 
 o = []
