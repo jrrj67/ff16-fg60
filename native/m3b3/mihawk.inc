@@ -33,6 +33,8 @@ static uint64_t g_mh_count = 0, g_mh_made = 0;
 static bool g_mh_classic = false, g_mh_nopick = false; /* v2.1: the last chain used v2's blend (mh-classic) */
 static mh_img g_mh_imgs[MH_NIMAGES] = {};
 static mh_img g_mh_ring[2] = {};
+static uint64_t g_mh_turn_skips = 0, g_mh_turn_hist[16] = {};
+static uint32_t g_mh_turn_max = 0, g_mh_turn_thr = 28;
 static mh_img g_mh_out = {};
 static VkBuffer g_mh_wbuf = VK_NULL_HANDLE;
 static VmaAllocation g_mh_walloc = VK_NULL_HANDLE;
@@ -349,6 +351,63 @@ static bool mh_record(VkCommandBuffer cmd)
     g_mh_count++;
     if (!generate)
         return false;
+    /* v2.1 teste4: a fast turn of the camera. The network's flow (256x144) cannot follow it and every generated frame is
+     * then a double picture. The two frames before this one (both complete: the ring's other slot and the one this chain
+     * overwrites) are compared on the CPU at 2048 points; a large mean change pauses generation for this frame and the next
+     * 3 (the real frames alone, 30 fps, no ghost). The threshold: /data/ps5-fg/turn-threshold.txt (levels 0-255, default
+     * 28); /data/ps5-fg/switches/no-turn-pause turns it off. The metric's spread is logged to tune it. */
+    {
+        static int tp_checked = 0, tp_off = 0, tp_left = 0;
+        static uint32_t tp_thr = 28;
+        if (!tp_checked)
+        {
+            tp_checked = 1;
+            struct stat tst;
+            tp_off = stat("/data/ps5-fg/switches/no-turn-pause", &tst) == 0;
+            int fd = open("/data/ps5-fg/turn-threshold.txt", O_RDONLY);
+            if (fd >= 0)
+            {
+                char b[16] = {};
+                if (read(fd, b, sizeof(b) - 1) > 0)
+                {
+                    const uint32_t v = (uint32_t)atoi(b);
+                    if (v > 0 && v < 256)
+                        tp_thr = v;
+                }
+                close(fd);
+            }
+            g_mh_turn_thr = tp_thr;
+        }
+        const uint8_t *a = (const uint8_t *)g_mh_ring[slot ^ 1u].mapped, *b = (const uint8_t *)g_mh_ring[slot].mapped;
+        if (!tp_off && a && b && g_mh_count > 2)
+        {
+            uint64_t sum = 0, x = 0x9E3779B97F4A7C15ull ^ g_mh_count;
+            const uint64_t words = (uint64_t)MH_W * MH_H;
+            for (int i = 0; i < 2048; i++)
+            {
+                x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+                const uint64_t o = (x % words) * 4u;
+                const uint32_t pa = *(const volatile uint32_t *)(a + o), pb = *(const volatile uint32_t *)(b + o);
+                for (int c = 0; c < 3; c++)
+                {
+                    const int d = (int)((pa >> (8 * c)) & 255u) - (int)((pb >> (8 * c)) & 255u);
+                    sum += (uint64_t)(d < 0 ? -d : d);
+                }
+            }
+            const uint32_t metric = (uint32_t)(sum / (2048u * 3u));
+            g_mh_turn_hist[metric >= 64 ? 15 : metric / 4]++;
+            if (metric > g_mh_turn_max)
+                g_mh_turn_max = metric;
+            if (metric >= tp_thr)
+                tp_left = 4;
+        }
+        if (tp_left > 0)
+        {
+            tp_left--;
+            g_mh_turn_skips++;
+            return false;
+        }
+    }
     /* v2.1: the anti-ghosting final_C (text kept in place, one frame where the warps disagree) is the default;
      * /data/ps5-fg/switches/mh-classic gives v2's blend back (push word 6, "crisp": 0 new, 7 v2) */
     struct stat cst;
@@ -368,7 +427,7 @@ static bool mh_record(VkCommandBuffer cmd)
         if ((classic || nopick) && strcmp(kd.name, "final_C") == 0)
             push[6] = classic ? 7 : 8;
         else if (strcmp(kd.name, "final_C") == 0)
-            push[6] = 9; /* teste2: the one-frame pick where the warps disagree, without the text fix */
+            push[6] = 7; /* teste4: v2's blend (the one-frame pick of teste2/3 looked worse) */
         vkCmdPushConstants(cmd, g_mh_pl[ps.kernel], VK_SHADER_STAGE_COMPUTE_BIT, 0, kd.push_bytes, push);
         vkCmdDispatch(cmd, ps.gx, ps.gy, 1);
         mh_barrier(cmd);
@@ -381,5 +440,15 @@ static void mh_counters_append(void)
 {
     flog("/data/ps5-fg/logs/ps5-lsfg-run.txt", "mihawk: %s | frames %llu generated %llu | final %s\n",
          g_mh_ready ? "ready" : "NOT READY", (unsigned long long)g_mh_count, (unsigned long long)g_mh_made,
-         g_mh_classic ? "v2 (mh-classic)" : g_mh_nopick ? "text only (mh-nopick)" : "camera fix only, stronger (v2.1 teste3)");
+         g_mh_classic ? "v2 (mh-classic)" : g_mh_nopick ? "text only (mh-nopick)" : "v2 blend + turn pause (v2.1 teste4)");
+    flog("/data/ps5-fg/logs/ps5-lsfg-run.txt",
+         "turn pause: threshold %u, %llu frames paused, max change %u | change histogram (4-level bins, last 64+): "
+         "%llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu\n",
+         g_mh_turn_thr, (unsigned long long)g_mh_turn_skips, g_mh_turn_max,
+         (unsigned long long)g_mh_turn_hist[0], (unsigned long long)g_mh_turn_hist[1], (unsigned long long)g_mh_turn_hist[2],
+         (unsigned long long)g_mh_turn_hist[3], (unsigned long long)g_mh_turn_hist[4], (unsigned long long)g_mh_turn_hist[5],
+         (unsigned long long)g_mh_turn_hist[6], (unsigned long long)g_mh_turn_hist[7], (unsigned long long)g_mh_turn_hist[8],
+         (unsigned long long)g_mh_turn_hist[9], (unsigned long long)g_mh_turn_hist[10], (unsigned long long)g_mh_turn_hist[11],
+         (unsigned long long)g_mh_turn_hist[12], (unsigned long long)g_mh_turn_hist[13], (unsigned long long)g_mh_turn_hist[14],
+         (unsigned long long)g_mh_turn_hist[15]);
 }
