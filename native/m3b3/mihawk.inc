@@ -353,7 +353,7 @@ static bool mh_record(VkCommandBuffer cmd)
      * /data/ps5-fg/switches/mh-classic gives v2's blend back (push word 6, "crisp": 0 new, 7 v2) */
     struct stat cst;
     const bool classic = stat("/data/ps5-fg/switches/mh-classic", &cst) == 0;
-    const bool nopick = !classic && stat("/data/ps5-fg/switches/mh-nopick", &cst) == 0; /* text fix only (crisp 8) */
+    const bool nopick = false; /* teste2: the text fix (crisp 8) made text worse on the console - left out */
     g_mh_classic = classic;
     g_mh_nopick = nopick;
     for (uint32_t p = 0; p < MH_NPASSES; p++)
@@ -367,6 +367,8 @@ static bool mh_record(VkCommandBuffer cmd)
         memcpy(push, ps.push, sizeof(push));
         if ((classic || nopick) && strcmp(kd.name, "final_C") == 0)
             push[6] = classic ? 7 : 8;
+        else if (strcmp(kd.name, "final_C") == 0)
+            push[6] = 9; /* teste2: the one-frame pick where the warps disagree, without the text fix */
         vkCmdPushConstants(cmd, g_mh_pl[ps.kernel], VK_SHADER_STAGE_COMPUTE_BIT, 0, kd.push_bytes, push);
         vkCmdDispatch(cmd, ps.gx, ps.gy, 1);
         mh_barrier(cmd);
@@ -379,5 +381,5 @@ static void mh_counters_append(void)
 {
     flog("/data/ps5-fg/logs/ps5-lsfg-run.txt", "mihawk: %s | frames %llu generated %llu | final %s\n",
          g_mh_ready ? "ready" : "NOT READY", (unsigned long long)g_mh_count, (unsigned long long)g_mh_made,
-         g_mh_classic ? "v2 (mh-classic)" : g_mh_nopick ? "text only (mh-nopick)" : "anti-ghosting v2.1");
+         g_mh_classic ? "v2 (mh-classic)" : g_mh_nopick ? "text only (mh-nopick)" : "camera fix only (v2.1 teste2)");
 }
