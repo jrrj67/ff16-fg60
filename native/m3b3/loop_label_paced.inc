@@ -413,7 +413,10 @@ static void frame_tail(const label_slot &f, bool generate, bool made, uint64_t t
              (int)g_cur_buf_last, (unsigned long long)g_real_only, (unsigned long long)g_behind);
     }
     if ((g_flips % 300) == 0) /* every ~10 s: keep the title's writes few over a long session */
+    {
         write_counters("running");
+        crash_handler_check();
+    }
     if (!g_stopped && g_burst_left > 0 && --g_burst_left == 0)
         stop_loop("burst complete");
 }

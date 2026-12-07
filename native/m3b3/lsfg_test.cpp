@@ -177,6 +177,7 @@ static void heap_dump(const uint64_t *vals, int n)
     }
 }
 
+static void crash_handler(int sig, siginfo_t *si, void *ctx);
 /* SIGSEGV handler: dump siginfo + the full mcontext so the fault state is captured raw
  * (also validates the SDK's ucontext/siginfo layout against what the kernel writes) */
 static void crash_handler(int sig, siginfo_t *si, void *ctx)
@@ -256,6 +257,38 @@ static void crash_handler(int sig, siginfo_t *si, void *ctx)
             (void)!write(fr, line, 17);
         }
         close(fr);
+    }
+    /* v2.0.1 test 2: an append-only history (every session's crash kept; the files above are overwritten) - the
+     * signal, the fault address, the raw register block, and the game/module code addresses found on the stack */
+    int fa = open("/data/ps5-fg/logs/ps5-crash-history.txt", O_WRONLY | O_CREAT | O_APPEND, 0777);
+    if (fa >= 0)
+    {
+        char line[18];
+        line[16] = ' ';
+        line[17] = 0;
+        (void)!write(fa, "CRASH sig ", 10);
+        hex64(line, (uint64_t)sig);
+        (void)!write(fa, line, 17);
+        (void)!write(fa, "si ", 3);
+        const uint64_t *sq = (const uint64_t *)si;
+        for (int i = 0; i < 4; i++) { hex64(line, sq[i]); (void)!write(fa, line, 17); }
+        (void)!write(fa, "\nregs ", 7);
+        const uint64_t *uq = (const uint64_t *)ctx;
+        for (int i = 0; i < 40; i++) { hex64(line, uq[i]); (void)!write(fa, line, 17); }
+        (void)!write(fa, "\ncode-on-stack ", 15);
+        int n = 0;
+        for (int i = 40; i < 1024 && n < 48; i++)
+        {
+            const uint64_t v = uq[i];
+            if ((v >= 0x400000u && v < 0x1960000u) || (v >= 0x200000000ull && v < 0x220000000ull))
+            {
+                hex64(line, v);
+                (void)!write(fa, line, 17);
+                n++;
+            }
+        }
+        (void)!write(fa, "\n", 1);
+        close(fa);
     }
     _exit(128 + sig);
 }
@@ -527,6 +560,26 @@ static bool submit_wait(VkCommandBuffer cmd, const char *what)
  * build; 1: the zero-copy loop, loop_label.inc + do_frame_zc.inc) and stages the matching loop
  * as /tmp/loop_label.inc. */
 #include "g6_build_config.h"
+/* v2.0.1 test 2: every ~10 s - if the game put its own handler over ours, note it once and take the signal back */
+static void crash_handler_check(void)
+{
+    static const int sigs[5] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+    for (int i = 0; i < 5; i++)
+    {
+        struct sigaction cur = {};
+        if (sigaction(sigs[i], nullptr, &cur) != 0)
+            continue;
+        if ((cur.sa_flags & SA_SIGINFO) && cur.sa_sigaction == crash_handler)
+            continue;
+        flog("/data/ps5-fg/logs/ps5-crash-history.txt", "signal %d: the handler was replaced (flags %#x, fn %p) - taken back\n",
+             sigs[i], (unsigned)cur.sa_flags, (void *)cur.sa_sigaction);
+        struct sigaction sa = {};
+        sa.sa_sigaction = crash_handler;
+        sa.sa_flags = SA_SIGINFO;
+        sigemptyset(&sa.sa_mask);
+        (void)sigaction(sigs[i], &sa, nullptr);
+    }
+}
 #include "loop_label.inc"
 
 /* LSFG's optical-flow scale (the motion passes' resolution; the generated frame is always 4K). 40->120 runs
@@ -1707,6 +1760,11 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         sa.sa_flags = SA_SIGINFO;
         sigemptyset(&sa.sa_mask);
         (void)sigaction(SIGSEGV, &sa, nullptr);
+        (void)sigaction(SIGBUS, &sa, nullptr);
+        (void)sigaction(SIGILL, &sa, nullptr);
+        (void)sigaction(SIGFPE, &sa, nullptr);
+        (void)sigaction(SIGABRT, &sa, nullptr);
+        flog("/data/ps5-fg/logs/ps5-crash-history.txt", "session: crash handler installed (SEGV BUS ILL FPE ABRT)\n");
     }
 
     /* allocator self-test: small (system) then large (direct memory) */
