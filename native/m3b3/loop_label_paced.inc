@@ -46,6 +46,22 @@ static uint64_t g_bp_waits = 0, g_bp_wait_ns = 0;              /* hook back-pres
 static uint64_t g_guard_waits = 0, g_guard_timeouts = 0;       /* worker pair guard */
 static uint64_t g_flip_retries = 0;
 static int64_t g_pending_max = 0;
+/* teste5: the guard knows which flips are newer than the pair's last one (g_flip_count - g_pair_last_flip) and which
+ * buffer is on screen (the status's currentBuffer, st[7] low half) - it waits only while the pair is still queued or
+ * shown, not whenever more than 1 flip is queued (teste4: 1072 of 1500 frames waited) */
+static uint64_t g_flip_count = 0, g_pair_last_flip[2] = {0, 0};
+static bool g_pair_flipped[2] = {false, false};
+static uint64_t g_guard_wait_ns = 0, g_guard_cur_hits = 0, g_guard_strict = 0;
+static int32_t g_cur_buf_last = -9;
+static uint64_t g_slow_frames = 0, g_behind = 0;
+
+static int32_t vo_current(int32_t handle)
+{
+    uint64_t st[16] = {0};
+    if (sceVideoOutGetFlipStatus(handle, st) != 0)
+        return -1;
+    return (int32_t)(uint32_t)st[7];
+}
 
 static int64_t vo_pending(int32_t handle)
 {
@@ -68,6 +84,8 @@ static int32_t flip_retry(int32_t handle, int32_t index, int32_t mode, int64_t a
         (void)sceVideoOutWaitVblank(handle);
         rc = sceVideoOutSubmitFlip(handle, index, mode, arg);
     }
+    if (rc == 0)
+        g_flip_count++;
     return rc;
 }
 
@@ -112,14 +130,18 @@ static void label_counters_append(void)
 #endif
     flog("/data/ps5-fg/logs/ps5-lsfg-run.txt",
          "pacing: tsc_hz %llu period_ticks %llu pending_now %lld pending_max %lld bp_waits %llu bp_wait_ms %llu "
-         "guard_waits %llu guard_timeouts %llu flip_retries %llu\n"
+         "guard_waits %llu guard_timeouts %llu guard_wait_ms %llu guard_cur_hits %llu guard_strict %llu cur_buf %d "
+         "flip_retries %llu slow_frames %llu behind %llu\n"
          "label loop: state %s arms %llu pauses %llu real_fallback_flips %llu | compute_barrier %u published %llu "
          "worker_done %llu real_flips %llu (last rc %d) real_only %llu "
          "label_wait_ms %llu label_timeouts %llu fallbacks %llu label_now %u\n",
          (unsigned long long)g_tsc_hz, (unsigned long long)g_period_ticks,
          (long long)(g_handle >= 0 ? vo_pending((int32_t)g_handle) : -9), (long long)g_pending_max,
          (unsigned long long)g_bp_waits, (unsigned long long)(g_bp_wait_ns / 1000000ull),
-         (unsigned long long)g_guard_waits, (unsigned long long)g_guard_timeouts, (unsigned long long)g_flip_retries,
+         (unsigned long long)g_guard_waits, (unsigned long long)g_guard_timeouts,
+         (unsigned long long)(g_guard_wait_ns / 1000000ull), (unsigned long long)g_guard_cur_hits,
+         (unsigned long long)g_guard_strict, (int)g_cur_buf_last, (unsigned long long)g_flip_retries,
+         (unsigned long long)g_slow_frames, (unsigned long long)g_behind,
          g_fatal ? "STOPPED (error)" : g_stopped ? "off" : "ON", (unsigned long long)g_arms,
          (unsigned long long)g_pauses, (unsigned long long)g_real_fallback_flips,
          g_vkdevice ? ps5vk_debug_compute_barrier(g_vkdevice) : 9u,
@@ -290,19 +312,48 @@ __attribute__((target("avx2"))) static void px_8_to_10(void *dst, const void *sr
 /* the pair guard: this pair was last flipped two frames ago. With at most 1 flip still queued (the
  * last frame's real), both of its buffers are off screen and out of the queue - wait for that,
  * a vblank at a time, up to ~200 ms (run 233835's squares were buffers rewritten while queued) */
-static void pair_guard(int32_t handle)
+static bool pair_busy(int32_t handle, uint64_t pair, bool strict)
 {
-    int64_t p = vo_pending(handle);
-    if (p > 1)
+    const int64_t p = vo_pending(handle);
+    if (strict)
+        return p > 1;
+    if (!g_pair_flipped[pair])
+        return false;
+    /* queued flips are the newest ones: the pair is out of the queue once no more flips are queued than were
+     * submitted after its last one, and off screen once VideoOut shows another buffer */
+    const uint64_t newer = g_flip_count - g_pair_last_flip[pair];
+    if (p < 0 || (uint64_t)p > newer)
+        return true;
+    const int32_t cur = vo_current(handle);
+    g_cur_buf_last = cur;
+    const int32_t a = (int32_t)(g_our_start + pair * 2), b = a + 1;
+    if (cur == a || cur == b)
     {
+        g_guard_cur_hits++;
+        return true;
+    }
+    return false;
+}
+
+static void pair_guard(int32_t handle, uint64_t pair)
+{
+    struct stat gst;
+    const bool strict = stat("/data/ps5-fg/switches/guard-strict", &gst) == 0;
+    if (strict)
+        g_guard_strict++;
+    if (pair_busy(handle, pair, strict))
+    {
+        const uint64_t w0 = tsc();
         g_guard_waits++;
-        for (int i = 0; p > 1 && i < 12; i++)
+        bool busy = true;
+        for (int i = 0; busy && i < 12; i++)
         {
             (void)sceVideoOutWaitVblank(handle);
-            p = vo_pending(handle);
+            busy = pair_busy(handle, pair, strict);
         }
-        if (p > 1)
+        if (busy)
             g_guard_timeouts++;
+        g_guard_wait_ns += TSC_NS(w0, tsc());
     }
 }
 
@@ -419,7 +470,7 @@ static void do_frame(const label_slot &f, bool generate)
      * uses was last on screen two frames ago). Both carry the game's flipArg (runs 223919+ flipped
      * generated frames with it without trouble); the real one is what the game's flip events count. */
     if (!guarded)
-        pair_guard((int32_t)f.handle);
+        pair_guard((int32_t)f.handle, pair);
     if (gpu && chain_submitted)
     {
         /* the pair is off screen: the real frame and the generated one into its display buffers, behind the chain on
@@ -534,6 +585,21 @@ static void do_frame(const label_slot &f, bool generate)
             stop_loop("a real flip into our buffers failed");
         }
     }
+    if (g_flips <= 12)
+    {
+        /* teste5: the raw flip status after this frame's flips, to check where currentBuffer sits */
+        uint64_t st[16] = {0};
+        const int32_t src_rc = sceVideoOutGetFlipStatus((int32_t)f.handle, st);
+        flog("/data/ps5-fg/logs/ps5-timing.txt",
+             "status frame %llu rc %d pair %llu (bufs %d,%d): %llx %llx %llx %llx %llx %llx %llx %llx\n",
+             (unsigned long long)g_flips, (int)src_rc, (unsigned long long)pair, (int)(g_our_start + gen_index),
+             (int)(g_our_start + real_index), (unsigned long long)st[0], (unsigned long long)st[1],
+             (unsigned long long)st[2], (unsigned long long)st[3], (unsigned long long)st[4],
+             (unsigned long long)st[5], (unsigned long long)st[6], (unsigned long long)st[7]);
+    }
+    /* the pair's buffers are now the newest flips (or were refused, which leaves them free) */
+    g_pair_flipped[pair] = true;
+    g_pair_last_flip[pair] = g_flip_count;
     const uint64_t t3 = tsc();
 
     g_copyin_ns += TSC_NS(t0, t1);
@@ -553,6 +619,19 @@ static void do_frame(const label_slot &f, bool generate)
              (unsigned long long)(g_label_wait_ns / 1000), (unsigned long long)(TSC_NS(t0, t1) / 1000),
              (unsigned long long)(TSC_NS(t1, t2) / 1000), (unsigned long long)(TSC_NS(t2, t3) / 1000),
              (int)g_last_real_rc, (unsigned long long)g_real_only);
+    else if (TSC_NS(t0, t3) > 28000000ull && g_slow_frames < 120)
+    {
+        /* teste5: the frames that leave no room for the next one (budget 33.3 ms), with where the time went */
+        g_slow_frames++;
+        flog("/data/ps5-fg/logs/ps5-timing.txt",
+             "SLOW frame %llu gen %d made %d: total %llu us, copyin %llu us, chain+guard %llu us, present %llu us, "
+             "guard_waits %llu guard_wait_ms %llu pending %lld cur_buf %d real_only %llu behind %llu\n",
+             (unsigned long long)g_flips, generate ? 1 : 0, made ? 1 : 0, (unsigned long long)(TSC_NS(t0, t3) / 1000),
+             (unsigned long long)(TSC_NS(t0, t1) / 1000), (unsigned long long)(TSC_NS(t1, t2) / 1000),
+             (unsigned long long)(TSC_NS(t2, t3) / 1000), (unsigned long long)g_guard_waits,
+             (unsigned long long)(g_guard_wait_ns / 1000000ull), (long long)vo_pending((int32_t)f.handle),
+             (int)g_cur_buf_last, (unsigned long long)g_real_only, (unsigned long long)g_behind);
+    }
     if ((g_flips % 300) == 0) /* every ~10 s: keep the title's writes few over a long session */
         write_counters("running");
     if (!g_stopped && g_burst_left > 0 && --g_burst_left == 0)
@@ -679,6 +758,8 @@ static void *frame_worker(void *arg)
             const uint64_t next = done + 1;
             const label_slot slot = g_lslots[next % FLIP_RING];
             /* the first frame after arming, behind by a frame or more, or paused: real flip only */
+            if (!first && !g_stopped && s != next)
+                g_behind++;
             do_frame(slot, !first && !g_stopped && s == next);
             first = false;
             done = next;
