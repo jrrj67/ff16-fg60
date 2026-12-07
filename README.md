@@ -1,4 +1,4 @@
-# FINAL FANTASY XVI a 60 fps no PS5 Pro (v2.0.1)
+# FINAL FANTASY XVI a 60 fps no PS5 Pro (v2.1)
 
 Frame generation para FINAL FANTASY XVI. O jogo roda no modo Qualidade a 30 fps reais e o gerador cria os quadros intermediários até 60 fps.
 
@@ -7,7 +7,7 @@ Frame generation para FINAL FANTASY XVI. O jogo roda no modo Qualidade a 30 fps 
 Esta versão é um port do [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) (GPL-3.0) feito especificamente para este jogo. A v1 não tem menu dentro do jogo: os ajustes são feitos pelo XML. O README original do ps5-mvfg está em [docs/README-ps5-mvfg.md](docs/README-ps5-mvfg.md) e descreve recursos que este port não usa.
 
 > [!IMPORTANT]
-> **Configuração recomendada (v2.0.1): ative só "Frame generation: liberar 600 MiB de memoria"**, o único patch do XML.
+> **Configuração recomendada (v2.1): ative só "Frame generation: liberar 600 MiB de memoria"**, o único patch do XML.
 > Com o MihawkGen, nos testes no PS5 Pro, o jogo ficou entre 59 e 60 fps no modo Qualidade sem nenhum teto de resolução.
 
 ## Requisitos
@@ -51,6 +51,14 @@ O `Lossless.dll` não vem neste repositório nem no ELF. Ele é de um software p
 - Os blocos pequenos de memória do módulo vêm de uma área de 32 MB própria; o heap do jogo, que já é quase cheio, fica intocado.
 - Quando um frame do jogo demora mais de 70 ms (mapa, menu, carregamento), o FG para de gerar por ~2 s e mostra só os quadros reais. Para desligar: `/data/ps5-fg/switches/no-hitch-pause`.
 - Cada crash fica registrado em `/data/ps5-fg/logs/ps5-crash-history.txt`.
+
+### v2.1: menos ghosting nas viradas de câmera
+
+- A cada quadro, a GPU mede o giro da câmera entre os dois quadros reais (`gm.comp`, até ~770 px em 4K) e o deslocamento em 16x9 regiões (`gmt.comp`).
+- A rede recebe os dois quadros já alinhados pela metade do giro (`downs.comp`) e só resolve o que sobra (paralaxe, personagem). O giro é somado de volta no passo final.
+- No passo final, cada pixel escolhe entre a rede, o giro geral e o giro da região, pelo que melhor encaixa os dois quadros.
+- O FG pausa quando o PS5 avisa que vai entrar em modo repouso e volta sozinho ao acordar (das flags de sistema usadas no LPZ-Framegen v1.3.5).
+- Continua a 60 fps em tudo. Para voltar ao comportamento da v2: `/data/ps5-fg/switches/mh-classic`.
 
 ### Base comum
 
