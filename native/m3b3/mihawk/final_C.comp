@@ -129,7 +129,58 @@ void main()
 	// (crisp 5: the motion pass alone, with no network: no flow, and no preference for either frame)
 	const vec4 flow = params.crisp == 5 ? vec4(0.0) : textureLod(flowState, uv, 0.0) * params.scale;
 	const float m = params.crisp == 5 ? 0.5 : 1.0 / (1.0 + exp(-textureLod(maskState, uv, 0.0).x));
-	{ vec3 mv = mix(textureLod(frame1, uv + flow.zw / params.working, 0.0).rgb, textureLod(frame0, uv + flow.xy / params.working, 0.0).rgb, m); imageStore(outputImage, p, vec4(mix(still, mv, motion), 1.0)); return; }
+	if (params.crisp == 7) {
+		// the cut-down C blend as LPZ ships it (FF16 port: /data/ps5-fg/switches/mh-classic)
+		vec3 mv = mix(textureLod(frame1, uv + flow.zw / params.working, 0.0).rgb, textureLod(frame0, uv + flow.xy / params.working, 0.0).rgb, m);
+		imageStore(outputImage, p, vec4(mix(still, mv, motion), 1.0));
+		return;
+	}
+	if (params.crisp == 0 || params.crisp == 11 || params.crisp == 12 || params.crisp == 13 || params.crisp == 14) {
+		// FF16 port, anti-ghosting (v2.2). The flow is 256x144 for a 4K picture: read bilinearly it is smeared across a
+		// moving character's edge for ~15 pixels, and there each frame is warped by a mix of the character's and the
+		// background's motion - a halo, a double edge. So the flow is chosen, not mixed: the bilinear value and the 4x4
+		// flow texels around the pixel are each tried, and the one whose two warped frames agree best is kept (an edge
+		// takes the side it belongs to). Host test, occlusion scene: 11-24%
+		// fewer ghost pixels than LPZ's blend; 5x5 gained ~1% more for 56% more reads. Both warps read with the sharp
+		// kernel. (crisp 11: bilinear flow only, plus the mask's pick where the warps disagree - it measured worse;
+		// 12: 2x2 texels; 13: same as 0; 14: 5x5)
+		const vec2 fsz = vec2(textureSize(flowState, 0));
+		const vec2 fpos = uv * fsz - 0.5;
+		const ivec2 f0i = ivec2(floor(fpos));
+		const ivec2 fhi = ivec2(fsz) - 1;
+		vec4 best = flow;
+		vec3 b0 = textureLod(frame0, uv + flow.xy / params.working, 0.0).rgb;
+		vec3 b1 = textureLod(frame1, uv + flow.zw / params.working, 0.0).rgb;
+		vec3 bd = abs(b0 - b1);
+		float bestCost = bd.r + bd.g + bd.b;
+		const bool wide = params.crisp == 0 || params.crisp == 13;
+		const int nk = params.crisp == 11 ? 0 : (wide ? 16 : (params.crisp == 14 ? 25 : 4));
+		const int nw = wide ? 4 : (params.crisp == 14 ? 5 : 2);
+		const ivec2 ob = wide ? ivec2(-1) : (params.crisp == 14 ? ivec2(-2) : ivec2(0));
+		for (int k = 0; k < nk; k++) {
+			const ivec2 o = ob + ivec2(k % nw, k / nw);
+			const vec4 f = texelFetch(flowState, clamp(f0i + o, ivec2(0), fhi), 0) * params.scale;
+			const vec3 a0 = textureLod(frame0, uv + f.xy / params.working, 0.0).rgb;
+			const vec3 a1 = textureLod(frame1, uv + f.zw / params.working, 0.0).rgb;
+			const vec3 ad = abs(a0 - a1);
+			const float c = ad.r + ad.g + ad.b;
+			// a corner must be clearly better than the smooth value, or noise picks between near-equal flows
+			if (c < bestCost * 0.75 - 1.0 / 255.0) {
+				bestCost = c;
+				best = f;
+			}
+		}
+		const vec3 s0 = sampleSharp(frame0, uv + best.xy / params.working, vec2(params.size));
+		const vec3 s1 = sampleSharp(frame1, uv + best.zw / params.working, vec2(params.size));
+		const vec3 sd = abs(s0 - s1);
+		const float disagree = smoothstep(24.0 / 255.0, 64.0 / 255.0, max(sd.r, max(sd.g, sd.b)));
+		// where they disagree, the mask's pick (with the nearer frame as the tie-break) instead of the mix
+		const float pick = m > 0.55 ? 1.0 : (m < 0.45 ? 0.0 : (params.t <= 0.5 ? 1.0 : 0.0));
+		const float w = mix(m, pick, params.crisp == 11 ? disagree : 0.0);
+		const vec3 moved = mix(s1, s0, w);
+		imageStore(outputImage, p, vec4(mix(still, moved, motion), 1.0));
+		return;
+	}
 	float mSteady = m;      // crisp: the mask averaged over the neighbourhood, so that one source is chosen over a region
 	vec4 c0, c1;
 	float mismatch = 0.0;   // crisp: how far the warped samples disagree anywhere around this pixel

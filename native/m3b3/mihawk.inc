@@ -30,6 +30,7 @@ struct mh_img
 static bool g_mh_ready = false;
 static bool g_mh_layouts_done = false;
 static uint64_t g_mh_count = 0, g_mh_made = 0;
+static bool g_mh_classic = false; /* v2.2: the last chain used LPZ's plain blend (mh-classic) */
 static mh_img g_mh_imgs[MH_NIMAGES] = {};
 static mh_img g_mh_ring[2] = {};
 static mh_img g_mh_out = {};
@@ -348,6 +349,11 @@ static bool mh_record(VkCommandBuffer cmd)
     g_mh_count++;
     if (!generate)
         return false;
+    /* v2.2: final_C's anti-ghosting path is the default; /data/ps5-fg/switches/mh-classic gives LPZ's plain blend back
+     * (push word 6, "crisp": 0 anti-ghosting, 7 classic) */
+    struct stat cst;
+    const bool classic = stat("/data/ps5-fg/switches/mh-classic", &cst) == 0;
+    g_mh_classic = classic;
     for (uint32_t p = 0; p < MH_NPASSES; p++)
     {
         const mh_pass &ps = MH_PASSES[p];
@@ -355,7 +361,11 @@ static bool mh_record(VkCommandBuffer cmd)
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_mh_pipe[ps.kernel]);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_mh_pl[ps.kernel], 0, 1, &g_mh_set[slot][p], 0,
                                 nullptr);
-        vkCmdPushConstants(cmd, g_mh_pl[ps.kernel], VK_SHADER_STAGE_COMPUTE_BIT, 0, kd.push_bytes, ps.push);
+        uint32_t push[9];
+        memcpy(push, ps.push, sizeof(push));
+        if (classic && strcmp(kd.name, "final_C") == 0)
+            push[6] = 7;
+        vkCmdPushConstants(cmd, g_mh_pl[ps.kernel], VK_SHADER_STAGE_COMPUTE_BIT, 0, kd.push_bytes, push);
         vkCmdDispatch(cmd, ps.gx, ps.gy, 1);
         mh_barrier(cmd);
     }
@@ -365,6 +375,7 @@ static bool mh_record(VkCommandBuffer cmd)
 
 static void mh_counters_append(void)
 {
-    flog("/data/ps5-fg/logs/ps5-lsfg-run.txt", "mihawk: %s | frames %llu generated %llu\n",
-         g_mh_ready ? "ready" : "NOT READY", (unsigned long long)g_mh_count, (unsigned long long)g_mh_made);
+    flog("/data/ps5-fg/logs/ps5-lsfg-run.txt", "mihawk: %s | frames %llu generated %llu | final %s\n",
+         g_mh_ready ? "ready" : "NOT READY", (unsigned long long)g_mh_count, (unsigned long long)g_mh_made,
+         g_mh_classic ? "classic (mh-classic)" : "anti-ghosting");
 }
