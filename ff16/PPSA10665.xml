@@ -103,6 +103,18 @@
         </PatchList>
     </Metadata>
     <Metadata Title="FINAL FANTASY XVI"
+              Name="Frame generation: liberar 600 MiB de memoria (recomendado, v2.0.1)"
+              Note="Recomendado com a v2.0.1: deixa so ~600 MiB de fora para o FG e o resto fica com o jogo. Se o FG nao iniciar, use a de 1 GiB. Nao ligue junto com as opcoes de 1 ou 2 GiB."
+              Author="Claude"
+              PatchVer="1.0"
+              AppVer="01.003.004"
+              AppElf="eboot.bin">
+        <PatchList>
+            <!-- VA 0x00F635CD: pool = (largest free run &amp; ~2MiB) - 0x25600000, then the same AllocateDirectMemory-style call (push 1/pop r8 frees room; the cmovs fallback is dropped) -->
+            <Line Type="mask" Address="49 C7 C4 00 00 E0 FF 4C 23 23 85 C0 4C 8D 4D C8 B9 00 00 20 00 4C 89 F6 41 B8 01 00 00 00 4D 0F 48 E7 31 FF 4C 89 E2" Value="49C7C40000E0FF4C23234981EC000060254C8D4DC8B9000020004C89F66A01415831FF4C89E290"/>
+        </PatchList>
+    </Metadata>
+    <Metadata Title="FINAL FANTASY XVI"
               Name="Quality + FG: teto 1800p (83%)"
               Note="Para o frame generation no modo QUALIDADE. So limita o TETO da resolucao dinamica em 83% de 4K (o minimo do jogo continua), para sobrar GPU para o LSFG nas cenas pesadas. Use junto com a opcao Frame generation."
               Author="Claude"

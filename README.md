@@ -7,7 +7,7 @@ Frame generation para FINAL FANTASY XVI. O jogo roda no modo Qualidade a 30 fps 
 Esta versão é um port do [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) (GPL-3.0) feito especificamente para este jogo. A v1 não tem menu dentro do jogo: os ajustes são feitos pelo XML. O README original do ps5-mvfg está em [docs/README-ps5-mvfg.md](docs/README-ps5-mvfg.md) e descreve recursos que este port não usa.
 
 > [!IMPORTANT]
-> **Configuração recomendada (v2): ative só "Frame generation: liberar 2 GiB de memoria".**
+> **Configuração recomendada (v2.0.1): ative só "Frame generation: liberar 600 MiB de memoria"** (se o FG não iniciar, use a de 1 GiB).
 > Com o MihawkGen, nos testes no PS5 Pro, o jogo ficou entre 59 e 60 fps no modo Qualidade sem nenhum teto de resolução. Os tetos (1620p, 1440p, 1800p) eram necessários com o LSFG da v1.1 e continuam no XML como opção.
 
 ## Requisitos
@@ -26,7 +26,7 @@ O `Lossless.dll` não vem neste repositório nem no ELF. Ele é de um software p
 ## Instalação
 
 1. Copie `ff16/PPSA10665.xml` para a pasta de patches do PS Patch System.
-2. Ative só o patch **Frame generation: liberar 2 GiB de memoria** e deixe os outros desligados. (Com a v1.1/LSFG, ative também **Quality + FG: teto 1620p (75%)**.)
+2. Ative só o patch **Frame generation: liberar 600 MiB de memoria** (ou a de 1 GiB, se o FG não iniciar) e deixe os outros desligados. (Com a v1.1/LSFG, ative também **Quality + FG: teto 1620p (75%)**.)
 3. No jogo, escolha o modo **Qualidade**.
 4. Envie `ff16/bin/ff16-fg-60.elf` pelo seu loader de payload antes de abrir o jogo.
 
