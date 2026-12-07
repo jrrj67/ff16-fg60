@@ -556,17 +556,18 @@ static void do_frame(const label_slot &f, bool generate)
      * chain of ours runs beside the game's heavy GPU work. /data/ps5-fg/switches/no-hitch-pause turns this off. */
     {
         static uint64_t prev_t0 = 0;
-        static int hp_checked = 0, hp_off = 0;
+        static int hp_checked = 0, hp_off = 0, hp_long = 0;
         if (!hp_checked)
         {
             struct stat hst;
             hp_off = stat("/data/ps5-fg/switches/no-hitch-pause", &hst) == 0;
+            hp_long = stat("/data/ps5-fg/switches/hitch-long", &hst) == 0; /* v2.1: 60 frames as in v2.0.1 */
             hp_checked = 1;
         }
         if (!hp_off && prev_t0 && TSC_NS(prev_t0, t0) > 70000000ull)
         {
             g_hitch_pauses++;
-            g_hitch_left = 60;
+            g_hitch_left = hp_long ? 60 : 24; /* v2.1: shorter; a hitch inside it starts it again */
         }
         prev_t0 = t0;
         if (g_hitch_left > 0)

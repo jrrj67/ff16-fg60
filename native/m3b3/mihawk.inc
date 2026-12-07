@@ -363,7 +363,7 @@ static bool mh_record(VkCommandBuffer cmd)
         {
             tp_checked = 1;
             struct stat tst;
-            tp_off = stat("/data/ps5-fg/switches/no-turn-pause", &tst) == 0;
+            tp_off = stat("/data/ps5-fg/switches/turn-metric", &tst) != 0; /* v2.1: CPU sampling off unless asked */
             int fd = open("/data/ps5-fg/turn-threshold.txt", O_RDONLY);
             if (fd >= 0)
             {
