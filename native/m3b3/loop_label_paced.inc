@@ -101,9 +101,15 @@ static void fg_pause(const char *why)
 extern "C" uint32_t ps5vk_debug_compute_barrier(VkDevice device);
 
 static void gc_counters_append(void); /* gpucopy.inc */
+#if G6_MIHAWK
+static void mh_counters_append(void); /* mihawk.inc */
+#endif
 static void label_counters_append(void)
 {
     gc_counters_append();
+#if G6_MIHAWK
+    mh_counters_append();
+#endif
     flog("/data/ps5-fg/logs/ps5-lsfg-run.txt",
          "pacing: tsc_hz %llu period_ticks %llu pending_now %lld pending_max %lld bp_waits %llu bp_wait_ms %llu "
          "guard_waits %llu guard_timeouts %llu flip_retries %llu\n"
@@ -268,6 +274,16 @@ __attribute__((target("avx2"))) static void px_8_to_10(void *dst, const void *sr
 }
 
 #include "gpucopy.inc"
+#if G6_MIHAWK
+#include "mihawk.inc"
+#define FG_FRAME_MAPPED() mh_frame_mapped()
+#define FG_OUTPUT_MAPPED() mh_output_mapped()
+#define FG_RECORD(cmd) mh_record(cmd)
+#else
+#define FG_FRAME_MAPPED() g_backend->FrameMapped()
+#define FG_OUTPUT_MAPPED() g_backend->OutputMapped()
+#define FG_RECORD(cmd) g_backend->Record(cmd)
+#endif
 
 /* the pair guard: this pair was last flipped two frames ago. With at most 1 flip still queued (the
  * last frame's real), both of its buffers are off screen and out of the queue - wait for that,
@@ -303,7 +319,7 @@ static void do_frame(const label_slot &f, bool generate)
         (void)wait_label(f.label);
     const uint64_t t0 = tsc();
     const void *src = (const void *)(uintptr_t)game_buf(f.buf);
-    void *frame = g_backend->FrameMapped(); /* Input(count): this frame's image, captured before Record */
+    void *frame = FG_FRAME_MAPPED(); /* Input(count): this frame's image, captured before Record */
     g_frame_mapped = frame != nullptr;
     if (!frame || !src)
         generate = false;
@@ -318,7 +334,7 @@ static void do_frame(const label_slot &f, bool generate)
              gb_out = VK_NULL_HANDLE;
     if (generate && gc_ready())
     {
-        void *out = g_present_mapped ? g_present_mapped : g_backend->OutputMapped();
+        void *out = g_present_mapped ? g_present_mapped : FG_OUTPUT_MAPPED();
         gb_src = gc_buffer(src);
         gb_frame = gc_buffer(frame);
         gb_real = gc_buffer((const void *)(uintptr_t)g_our_bufs[real_index]);
@@ -366,7 +382,7 @@ static void do_frame(const label_slot &f, bool generate)
                 gc_dispatch(g_cmd, gb_src, gb_real, GC_COPY);
                 gc_barrier(g_cmd);
             }
-            made = g_backend->Record(g_cmd);
+            made = FG_RECORD(g_cmd);
             if (gpu && made)
             {
                 /* LSFG's generated frame into the pair's generated buffer (10-bit) */
@@ -427,7 +443,7 @@ static void do_frame(const label_slot &f, bool generate)
 
     if (made)
     {
-        void *out = g_present_mapped ? g_present_mapped : g_backend->OutputMapped();
+        void *out = g_present_mapped ? g_present_mapped : FG_OUTPUT_MAPPED();
         if (out)
         {
             if (!gpu) /* else the GPU converted it into our buffer, last in the chain */

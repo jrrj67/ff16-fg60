@@ -1995,7 +1995,14 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
      * R8_UNORM storage image, so the flow images go into R32_SFLOAT with the shaders'
      * r8 storage declarations retyped - the port's designed path). 0 forced the R8
      * path and vkCreateImage refused it (VK_ERROR_FORMAT_NOT_SUPPORTED). */
+#if G6_MIHAWK
+    /* FF16 experiment: MihawkGen (mihawk.inc) instead of LSFG; LSFG's backend is never created */
+    bool created = mh_create(device, allocator);
+    if (!created)
+        error = "MihawkGen: mh_create failed (ps5-worker.txt)";
+#else
     bool created = g_backend->Create(pd, device, allocator, modules, LSFG_W, LSFG_H, LSFG_FORMAT, g_flow, error, -1);
+#endif
 #if G6_ZEROCOPY
     if (!created && zc_wanted)
     {
@@ -2071,7 +2078,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
     /* label build: ON again, for 3 frames (counts 0-2) - the warm-up, including the ~5 s first
      * generation, has to happen here: once the hook replaces the game's flips, the game waits on
      * every frame the worker has not flipped yet */
-    static const bool k_run_chain_test = true;
+    static const bool k_run_chain_test = !G6_MIHAWK; /* LSFG's warm-up; MihawkGen has none */
     if (k_run_chain_test)
     {
         const char *const CHAIN_LOG = "/data/ps5-fg/logs/ps5-chain.txt";
@@ -2201,7 +2208,11 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
     bool output_tiled = false;
     {
         VkMemoryRequirements oreq = {};
+#if G6_MIHAWK
+        vkGetImageMemoryRequirements(device, g_mh_out.image, &oreq);
+#else
         vkGetImageMemoryRequirements(device, g_backend->OutputImage(), &oreq);
+#endif
         output_tiled = oreq.alignment >= 0x200000;
         flog("/data/ps5-fg/logs/ps5-worker.txt", "output image: %llu bytes, alignment %llu -> %s\n",
              (unsigned long long)oreq.size, (unsigned long long)oreq.alignment,

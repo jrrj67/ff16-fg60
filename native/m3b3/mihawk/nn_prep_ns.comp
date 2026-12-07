@@ -1,0 +1,76 @@
+#version 450
+// Menoli: variante sem o vetor local ch[80] (que ia para scratch, proibido no PS5):
+// grava cada grupo de 4 canais assim que fica completo. Mesma ordem e mesmo resultado.
+// PS5_FrameGen - neural method: assembles a block's input, in channel groups of four,
+// in the order train/model.py concatenates them:
+//   block 0:  a0 (3), a1 (3), t (1), costs
+//   others:   a0 (3), a1 (3), a0 warped (3), a1 warped (3), flow (4), mask (1), t (1), costs
+// where the flow and mask are the previous block's state, upsampled and (flow) scaled by
+// the ratio of the two blocks' scales, and the costs are the matching volume
+// (cost_volume in train/model.py): for each integer displacement d within the radius, in
+// the order dy, then dx, the mean absolute difference between frame 0 at x + flow0 - t d
+// and frame 1 at x + flow1 + (1 - t) d.
+//
+// Copyright (C) 2026 Mihawk
+// SPDX-License-Identifier: GPL-3.0-or-later
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D pooled0;
+layout(binding = 1) uniform sampler2D pooled1;
+layout(binding = 2) uniform sampler2D prevFlow;
+layout(binding = 3) uniform sampler2D prevMask;
+layout(binding = 4, rgba16f) uniform writeonly image2DArray features;
+layout(push_constant) uniform Params {
+	ivec2 size;
+	int first;     // 1: block 0, no previous state
+	float t;
+	float ratio;   // previous scale / this scale
+	int radius;
+} params;
+
+
+ivec2 gP; vec4 gAcc; int gK, gG;
+void emit(float x)
+{
+	if (gK == 0) gAcc.x = x; else if (gK == 1) gAcc.y = x; else if (gK == 2) gAcc.z = x; else gAcc.w = x;
+	gK++;
+	if (gK == 4) { imageStore(features, ivec3(gP, gG), gAcc); gG++; gK = 0; gAcc = vec4(0.0); }
+}
+void main()
+{
+	const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(p, params.size))) {
+		return;
+	}
+	gP = p; gAcc = vec4(0.0); gK = 0; gG = 0;
+	const vec2 size = vec2(params.size);
+	const vec2 uv = (vec2(p) + 0.5) / size;
+	const vec3 a0 = texelFetch(pooled0, p, 0).rgb;
+	const vec3 a1 = texelFetch(pooled1, p, 0).rgb;
+	vec4 flow = vec4(0.0);
+	float mask = 0.0;
+	emit(a0.r); emit(a0.g); emit(a0.b);
+	emit(a1.r); emit(a1.g); emit(a1.b);
+	if (params.first == 0) {
+		flow = textureLod(prevFlow, uv, 0.0) * params.ratio;
+		mask = textureLod(prevMask, uv, 0.0).x;
+		const vec3 w0 = textureLod(pooled0, uv + flow.xy / size, 0.0).rgb;
+		const vec3 w1 = textureLod(pooled1, uv + flow.zw / size, 0.0).rgb;
+		emit(w0.r); emit(w0.g); emit(w0.b);
+		emit(w1.r); emit(w1.g); emit(w1.b);
+		emit(flow.x); emit(flow.y); emit(flow.z); emit(flow.w);
+		emit(mask);
+	}
+	emit(params.t);
+	for (int dy = -params.radius; dy <= params.radius; dy++) {
+		for (int dx = -params.radius; dx <= params.radius; dx++) {
+			const vec2 d = vec2(dx, dy);
+			const vec2 f0 = flow.xy - params.t * d;
+			const vec2 f1 = flow.zw + (1.0 - params.t) * d;
+			const vec3 s0 = textureLod(pooled0, uv + f0 / size, 0.0).rgb;
+			const vec3 s1 = textureLod(pooled1, uv + f1 / size, 0.0).rgb;
+			const vec3 diff = abs(s0 - s1);
+			emit((diff.r + diff.g + diff.b) / 3.0);
+		}
+	}
+	if (gK > 0) imageStore(features, ivec3(p, gG), gAcc);
+}

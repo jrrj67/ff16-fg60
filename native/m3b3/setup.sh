@@ -114,6 +114,8 @@ fi
 echo "#define G6_FSR3 $G6_FSR3" >> /tmp/g6_build_config.h
 # G6_FF16=1 (this branch's default): FINAL FANTASY XVI - none of GTA VI's game hooks, LSFG with 10-bit buffers
 echo "#define G6_FF16 ${G6_FF16:-1}" >> /tmp/g6_build_config.h
+# G6_MIHAWK=1 (FF16 experiment, paced loop only): MihawkGen from LPZ-Framegen instead of LSFG (mihawk.inc)
+echo "#define G6_MIHAWK ${G6_MIHAWK:-0}" >> /tmp/g6_build_config.h
 # G6_PROF=1 (dev builds only, off by default): /data/ps5-fg/switches/prof-<name> leaves parts of the block out, to measure them
 echo "#define G6_PROF ${G6_PROF:-0}" >> /tmp/g6_build_config.h
 cp "$M3/mvfg.inc" /tmp/mvfg.inc           # motion-vector frame generation (included only with G6_MVFG=1)
@@ -180,6 +182,15 @@ if [ "$gpucopy_have" != "$gpucopy_want" ]; then
   echo "FAIL: gpucopy_spv.h is stale (built from gpucopy.comp ${gpucopy_have:-unknown}, the tree has $gpucopy_want): run native/m3b3/gen_gpucopy_spv_h.sh" >&2
   exit 1
 fi
+mh_want=$(python3 -c "import hashlib,sys;print(hashlib.sha256(b''.join(open('$M3/mihawk/'+f,'rb').read() for f in ['pipe.h','nn_conv_ps5.comp','nn_prep_ns.comp','final_C.comp','rcas.comp','nn_downsample.comp.spv','nn_pool.comp.spv','nn_update.comp.spv'])).hexdigest()[:16])")
+mh_have=$(sed -n 's/^#define MH_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/mihawk/mihawk_gen.h")
+if [ "$mh_have" != "$mh_want" ]; then
+  echo "FAIL: mihawk/mihawk_gen.h is stale: run native/m3b3/mihawk/gen_mihawk_h.py" >&2
+  exit 1
+fi
+mkdir -p /tmp/mihawk
+cp "$M3/mihawk.inc" /tmp/mihawk.inc       # FF16 experiment: MihawkGen (LPZ-Framegen) in place of LSFG (G6_MIHAWK=1)
+cp "$M3/mihawk/mihawk_gen.h" "$M3/mihawk/mihawk_weights.h" /tmp/mihawk/
 cp "$M3/gpucopy.inc" /tmp/gpucopy.inc     # FF16 v1.1: the paced loop's frame copies on the GPU
 cp "$M3/gpucopy_spv.h" /tmp/gpucopy_spv.h # its shader (gen_gpucopy_spv_h.sh from gpucopy.comp)
 cp "$M3/early.inc" /tmp/early.inc         # the early timing: each block right after its own frame (inline loop)

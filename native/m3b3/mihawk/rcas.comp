@@ -1,0 +1,27 @@
+#version 450
+// Menoli: RCAS (FidelityFX FSR1 "Robust Contrast Adaptive Sharpening", AMD, licenca MIT),
+// aplicado no quadro gerado para ele ficar tao nitido quanto os reais (na bancada o quadro
+// gerado sai ~35% menos nitido; sharp=0.7 iguala). Le o rascunho linear e grava no 3o buffer.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba8) uniform readonly image2D src;
+layout(binding = 1, rgba8) uniform writeonly image2D dst;
+layout(push_constant) uniform Params { float scale; } pc;   // 2^-sharp
+#ifndef OUT_W   // output (the game's display buffers); -DOUT_W=2560 -DOUT_H=1440 for a 1440p swapchain
+#define OUT_W 3840
+#define OUT_H 2160
+#endif
+const ivec2 SZ = ivec2(OUT_W, OUT_H);
+vec3 at(ivec2 q) { return imageLoad(src, clamp(q, ivec2(0), SZ - 1)).rgb; }
+void main() {
+	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	if (p.x >= SZ.x || p.y >= SZ.y) return;
+	vec3 b = at(p + ivec2(0, -1)), d = at(p + ivec2(-1, 0)), e = at(p), f = at(p + ivec2(1, 0)), h = at(p + ivec2(0, 1));
+	vec3 mn = min(min(min(b, d), min(f, h)), e);
+	vec3 mx = max(max(max(b, d), max(f, h)), e);
+	vec3 hitMin = min(mn, e) / (4.0 * mx + 1e-6);
+	vec3 hitMax = (1.0 - max(mx, e)) / (4.0 * mn - 4.0 - 1e-6);
+	vec3 lobeRGB = max(-hitMin, hitMax);
+	float lobe = clamp(max(lobeRGB.r, max(lobeRGB.g, lobeRGB.b)), -(0.25 - 1.0 / 16.0), 0.0) * pc.scale;
+	vec3 o = (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);
+	imageStore(dst, p, vec4(clamp(o, 0.0, 1.0), 1.0));
+}
