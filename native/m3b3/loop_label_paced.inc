@@ -132,6 +132,39 @@ static void mh_counters_append(void); /* mihawk.inc */
 #endif
 static uint64_t g_hitch_pauses = 0, g_hitch_frames = 0;
 static int g_hitch_left = 0;
+/* v2.1: rest mode. From LPZ-Framegen (GPL-3.0-or-later, Lilpez; mask from PR #95 by melon0918, 0x40000/0x80000 from the
+ * 0071 trace on FW 13.60): the system's state flags say ~130 ms before the PS5 freezes the game that it is going to sleep.
+ * Generation stops then (none of our work left on the GPU) and comes back by itself after waking. Fails open. */
+typedef intptr_t ff_ef_t;
+extern "C" int sceKernelOpenEventFlag(ff_ef_t *ef, const char *name);
+extern "C" int sceKernelPollEventFlag(ff_ef_t ef, uint64_t bits, unsigned mode, uint64_t *result);
+static ff_ef_t g_pw_ef[2];
+static int g_pw_open = -1;
+static uint64_t g_rest_frames = 0, g_rest_events = 0;
+static int ff_power_ok(void)
+{
+    if (g_pw_open < 0)
+    {
+        static const char *const names[2] = {"SceSystemStateMgrInfo", "SceSystemStateMgrStatus"};
+        g_pw_open = 0;
+        for (int i = 0; i < 2; i++)
+            if (sceKernelOpenEventFlag(&g_pw_ef[i], names[i]) == 0)
+                g_pw_open |= 1 << i;
+    }
+    if (g_pw_open != 3)
+        return 1;
+    uint64_t v[2] = {0, 0};
+    for (int i = 0; i < 2; i++)
+    {
+        const int rc = sceKernelPollEventFlag(g_pw_ef[i], UINT64_MAX, 2u, &v[i]);
+        if (rc && !(i == 1 && (uint32_t)rc == 0x80020010u))
+            return 1;
+        if (rc)
+            v[i] = 0;
+    }
+    return (uint16_t)v[0] == 1000 &&
+           !(v[1] & (UINT64_C(0x200000) | UINT64_C(0x80000) | UINT64_C(0x40000) | UINT64_C(0x400) | UINT64_C(0x200) | UINT64_C(0x100)));
+}
 static void label_counters_append(void)
 {
     gc_counters_append();
@@ -143,8 +176,9 @@ static void label_counters_append(void)
         size_t az = 0, au = 0, al = 0, ap = 0;
         lsfg_heap_sys(&sc, &sb);
         lsfg_heap_arena_stats(&az, &au, &al, &ap, &aa, &af);
-        flog("/data/ps5-fg/logs/ps5-lsfg-run.txt", "hitch pause: %llu pauses, %llu real-only frames\n",
-             (unsigned long long)g_hitch_pauses, (unsigned long long)g_hitch_frames);
+        flog("/data/ps5-fg/logs/ps5-lsfg-run.txt", "hitch pause: %llu pauses, %llu real-only frames | rest mode: flags %d, %llu warnings, %llu frames held\n",
+             (unsigned long long)g_hitch_pauses, (unsigned long long)g_hitch_frames, g_pw_open,
+             (unsigned long long)g_rest_events, (unsigned long long)g_rest_frames);
         flog("/data/ps5-fg/logs/ps5-lsfg-run.txt",
              "heap: game-heap calls %llu (%llu KiB asked) | arena %zu KiB, cut %zu, live %zu, peak %zu KiB, blocks %llu, "
              "no room %llu\n", sc, sb >> 10, az >> 10, au >> 10, al >> 10, ap >> 10, aa, af);
@@ -570,6 +604,19 @@ static void do_frame(const label_slot &f, bool generate)
             g_hitch_left = 60;
         }
         prev_t0 = t0;
+        {
+            static int was_rest = 0;
+            const int rest = !ff_power_ok();
+            if (rest)
+            {
+                if (!was_rest)
+                    g_rest_events++;
+                g_rest_frames++;
+                if (g_hitch_left < 2)
+                    g_hitch_left = 2;   /* held while the flags say so; then the hitch pause after waking (the gap) */
+            }
+            was_rest = rest;
+        }
         if (g_hitch_left > 0)
         {
             g_hitch_left--;
