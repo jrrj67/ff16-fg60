@@ -70,8 +70,8 @@ void main()
 	const int k = max(size.x / 960, 1);    // 4 at 4K
 	ivec2 b;
 	float cost;
-	level(size, ivec2(0), 12 * k, ivec2(16, 7), 4 * k, 2, b, cost);   // +-768 x +-336 at 4K, 48 px steps, blurred, 256 points
-	level(size, b, 3 * k, ivec2(4, 4), k, 1, b, cost);              // 12 px steps
+	level(size, ivec2(0), 12 * k, ivec2(16, 7), 4 * k, 4, b, cost);   // +-768 x +-336 at 4K, 48 px steps, blurred, 256 points
+	level(size, b, 3 * k, ivec2(4, 4), k, 2, b, cost);              // 12 px steps
 	level(size, b, k / 2 > 0 ? k / 2 : 1, ivec2(3, 3), 0, 1, b, cost);   // 2 px steps
 	// the zero shift's cost at full detail, for the confidence
 	float z = 0.0;

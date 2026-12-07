@@ -70,9 +70,10 @@ void main()
 	const ivec2 g = ivec2(texelFetch(globalState, ivec2(0), 0).xy);
 	ivec2 b;
 	float cost;
-	level(lo, tsz, g, 4 * k, 12, 2 * k, 2, b, cost);           // +-192 px around the global shift at 4K, 16 px steps
-	level(lo, tsz, b, k, 4, k / 2 > 0 ? k / 2 : 1, 1, b, cost); // 4 px steps
-	level(lo, tsz, b, 1, 2, 0, 1, b, cost);                    // 1 px steps
+	level(lo, tsz, g, 6 * k, 6, 3 * k, 4, b, cost);            // +-144 px around the global shift at 4K, 24 px steps, 64 points
+	level(lo, tsz, b, 2 * k, 3, k, 2, b, cost);                // 8 px steps, 128 points
+	level(lo, tsz, b, k / 2 > 0 ? k / 2 : 1, 2, 0, 2, b, cost); // 2 px steps
+	level(lo, tsz, b, 1, 1, 0, 1, b, cost);                    // 1 px steps
 	if (gl_LocalInvocationID.x == 0u) {
 		float z = 0.0;
 		for (int i = 0; i < 256; i++)
