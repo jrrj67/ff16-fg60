@@ -51,6 +51,34 @@
         </PatchList>
     </Metadata>
     <Metadata Title="FINAL FANTASY XVI"
+              Name="Quality mode: 1260p fixo 60 fps"
+              Note="Use with the in-game QUALITY mode only. Removes the 30 fps cap (vsync interval 1) and locks the dynamic resolution scale at 58% of the 4K output (1260p)."
+              Author="Claude"
+              PatchVer="1.0"
+              AppVer="01.003.004"
+              AppElf="eboot.bin">
+        <PatchList>
+            <Line Type="mask" Address="48 85 DB 74 0C 41 8B 76 24 48 89 DF E8" Offset="5" Value="6A015E90"/>
+            <Line Type="mask" Address="48 8B 05 ?? ?? ?? ?? 8B 50 24 48 8B 40 38 48 8B 80 98 00 00 00" Offset="7" Value="6A015A"/>
+            <Line Type="mask" Address="8B 40 24 83 C0 FE 83 F8 03 8D 44 80 0A" Value="6A0158"/>
+            <Line Type="mask" Address="41 0F B6 51 21 41 0F B6 41 20 39 D1" Value="BA3A000000B83A000000"/>
+            <Line Type="mask" Address="41 0F B6 51 21 41 0F B6 71 20 39 D1" Value="BA3A000000BE3A000000"/>
+        </PatchList>
+    </Metadata>
+    <Metadata Title="FINAL FANTASY XVI"
+              Name="Performance mode: 1260p fixo 60 fps"
+              Note="Use with the in-game PERFORMANCE mode only. Locks the dynamic resolution scale at 58% of the 4K output (1260p)."
+              Author="Claude"
+              PatchVer="1.0"
+              AppVer="01.003.004"
+              AppElf="eboot.bin">
+        <PatchList>
+            <!-- VA 0x0100A7AD / 0x0100A98B: DRS max [r9+0x21] and min [r9+0x20] -> 58 -->
+            <Line Type="mask" Address="41 0F B6 51 21 41 0F B6 41 20 39 D1" Value="BA3A000000B83A000000"/>
+            <Line Type="mask" Address="41 0F B6 51 21 41 0F B6 71 20 39 D1" Value="BA3A000000BE3A000000"/>
+        </PatchList>
+    </Metadata>
+    <Metadata Title="FINAL FANTASY XVI"
               Name="Frame generation: liberar 2 GiB de memoria"
               Note="Obrigatorio para o frame generation (ps5-fg). Use com o modo QUALIDADE original, sem opcao de resolucao. O jogo reserva toda a memoria livre no boot; isto deixa ~2 GiB de fora para o FG."
               Author="Claude"
@@ -60,6 +88,18 @@
         <PatchList>
             <!-- VA 0x00F635CD: pool = (largest free run &amp; ~2MiB) - 0x7FE00000, then the same AllocateDirectMemory-style call (push 1/pop r8 frees room; the cmovs fallback is dropped) -->
             <Line Type="mask" Address="49 C7 C4 00 00 E0 FF 4C 23 23 85 C0 4C 8D 4D C8 B9 00 00 20 00 4C 89 F6 41 B8 01 00 00 00 4D 0F 48 E7 31 FF 4C 89 E2" Value="49C7C40000E0FF4C23234981EC0000E07F4C8D4DC8B9000020004C89F66A01415831FF4C89E290"/>
+        </PatchList>
+    </Metadata>
+    <Metadata Title="FINAL FANTASY XVI"
+              Name="Frame generation: liberar 1 GiB de memoria (teste, so com o ELF lite)"
+              Note="Versao mais leve: deixa so ~1 GiB de fora para o FG, o resto fica com o jogo. Use SOMENTE com o ff16-fg-60-lite.elf (sem o pool de 1,25 GiB). Nao ligue junto com a opcao de 2 GiB."
+              Author="Claude"
+              PatchVer="1.0"
+              AppVer="01.003.004"
+              AppElf="eboot.bin">
+        <PatchList>
+            <!-- VA 0x00F635CD: pool = (largest free run &amp; ~2MiB) - 0x3FE00000, then the same AllocateDirectMemory-style call (push 1/pop r8 frees room; the cmovs fallback is dropped) -->
+            <Line Type="mask" Address="49 C7 C4 00 00 E0 FF 4C 23 23 85 C0 4C 8D 4D C8 B9 00 00 20 00 4C 89 F6 41 B8 01 00 00 00 4D 0F 48 E7 31 FF 4C 89 E2" Value="49C7C40000E0FF4C23234981EC0000E03F4C8D4DC8B9000020004C89F66A01415831FF4C89E290"/>
         </PatchList>
     </Metadata>
     <Metadata Title="FINAL FANTASY XVI"
