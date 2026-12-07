@@ -174,6 +174,14 @@ if [ "$copyin_have" != "$copyin_want" ]; then
 fi
 cp "$M3/copyin.inc" /tmp/copyin.inc       # the frame copy-in on the GPU (included by the inline loop)
 cp "$M3/copyin_spv.h" /tmp/copyin_spv.h   # its shader (gen_copyin_spv_h.sh from copyin.comp)
+gpucopy_want=$(tr -d '\r' < "$M3/gpucopy.comp" | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-16)
+gpucopy_have=$(sed -n 's/^#define GPUCOPY_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/gpucopy_spv.h")
+if [ "$gpucopy_have" != "$gpucopy_want" ]; then
+  echo "FAIL: gpucopy_spv.h is stale (built from gpucopy.comp ${gpucopy_have:-unknown}, the tree has $gpucopy_want): run native/m3b3/gen_gpucopy_spv_h.sh" >&2
+  exit 1
+fi
+cp "$M3/gpucopy.inc" /tmp/gpucopy.inc     # FF16 v1.1: the paced loop's frame copies on the GPU
+cp "$M3/gpucopy_spv.h" /tmp/gpucopy_spv.h # its shader (gen_gpucopy_spv_h.sh from gpucopy.comp)
 cp "$M3/early.inc" /tmp/early.inc         # the early timing: each block right after its own frame (inline loop)
 cp "$M3/timeline.inc" /tmp/timeline.inc   # one line a minute in ps5-fg-timeline.txt (inline loop)
 cp "$M3/hitch.inc" /tmp/hitch.inc         # the hitch recorder: ps5-fg-hitches.txt while the flip-time sampler runs (inline loop)

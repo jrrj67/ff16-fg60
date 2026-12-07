@@ -1,0 +1,45 @@
+#version 450
+// gpucopy.comp - the paced loop's frame copies on the GPU (gpucopy.inc). Per 32-bit pixel, so the tiling does not
+// matter: mode 0 a plain copy, mode 1 2:10:10:10 -> 8:8:8:8 (the game's frame into LSFG's frame image), mode 2
+// 8:8:8:8 -> 2:10:10:10 (LSFG's generated frame into our display buffer). Same math as the CPU versions it replaces
+// (px_in_fused / px_8_to_10 in loop_label_paced.inc).
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(push_constant) uniform PC
+{
+    uint n;    // 16-byte blocks
+    uint mode; // 0 copy, 1 10->8, 2 8->10
+} pc;
+
+layout(std430, set = 0, binding = 0) readonly buffer Src { uvec4 s[]; } src;
+layout(std430, set = 0, binding = 1) writeonly buffer Dst { uvec4 d[]; } dst;
+
+uvec4 to8(uvec4 v)
+{
+    const uvec4 r = (v >> 2u) & 0xffu;
+    const uvec4 g = (v >> 12u) & 0xffu;
+    const uvec4 b = (v >> 22u) & 0xffu;
+    const uvec4 a = (v >> 30u) * 0x55u;
+    return r | (g << 8u) | (b << 16u) | (a << 24u);
+}
+
+uvec4 to10(uvec4 v)
+{
+    uvec4 r = v & 0xffu;
+    uvec4 g = (v >> 8u) & 0xffu;
+    uvec4 b = (v >> 16u) & 0xffu;
+    const uvec4 a = v >> 30u;
+    r = (r << 2u) | (r >> 6u);
+    g = (g << 2u) | (g >> 6u);
+    b = (b << 2u) | (b >> 6u);
+    return r | (g << 10u) | (b << 20u) | (a << 30u);
+}
+
+void main()
+{
+    const uint i = gl_GlobalInvocationID.x;
+    if (i >= pc.n)
+        return;
+    const uvec4 v = src.s[i];
+    dst.d[i] = pc.mode == 1u ? to8(v) : pc.mode == 2u ? to10(v) : v;
+}
