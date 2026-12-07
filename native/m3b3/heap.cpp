@@ -431,9 +431,19 @@ static uint32_t arena_class(size_t size, size_t *cap)
     *cap = c;
     return 64u + (msb - 10u) * 4u + (uint32_t)((c >> (msb - 2)) - 4u); /* 65..96 */
 }
+/* 2026-12-07 (FF16 v2.0.1): the arena serves every small block, not only a compile's. FF16 crashed after a while in its
+ * own code (eboot 0x1109486, a slot table with no memory behind it) in heavy scenes, and not without frame generation:
+ * the game's heap is nearly full (no 32 MiB left at start-up), and every block the module took from it at run time was
+ * one the game could no longer get. /data/ps5-fg/switches/heap-game gives the old routing back (lsfg_test.cpp). */
+static volatile int g_arena_always = 0;
+extern "C" void lsfg_heap_always(int on)
+{
+    __atomic_store_n(&g_arena_always, on, __ATOMIC_RELEASE);
+}
 static bool arena_on(void)
 {
-    return g_arena_base != nullptr && __atomic_load_n(&g_arena_scope, __ATOMIC_ACQUIRE) > 0;
+    return g_arena_base != nullptr && (__atomic_load_n(&g_arena_always, __ATOMIC_ACQUIRE) ||
+                                       __atomic_load_n(&g_arena_scope, __ATOMIC_ACQUIRE) > 0);
 }
 static void *arena_alloc(size_t size)
 {
@@ -514,6 +524,12 @@ extern "C" void lsfg_heap_arena_misses(unsigned long long *bytes, size_t *larges
     *bytes = g_arena_full_bytes;
     *largest = g_arena_full_max;
     heap_unlock();
+}
+/* run-time requests that still went to the game's heap (calls, bytes asked for) */
+extern "C" void lsfg_heap_sys(unsigned long long *calls, unsigned long long *bytes)
+{
+    *calls = g_sys_calls;
+    *bytes = g_sys_bytes;
 }
 /* module_start hands over a block nobody else uses (its thread test's stack) */
 extern "C" void lsfg_heap_arena(void *base, size_t size)

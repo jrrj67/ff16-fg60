@@ -321,7 +321,9 @@ alignas(0x4000) static uint8_t g_worker_stack[8u * 1024u * 1024u];
 extern "C" void lsfg_heap_stats(int *tries, int *chunks, int32_t *alloc_rc, int32_t *map_rc, int *records);
 extern "C" bool lsfg_heap_probe(void);                        /* heap.cpp: one kernel chunk now, or false */
 extern "C" void lsfg_heap_arena(void *base, size_t size);     /* heap.cpp: a block for the small-block arena */
-extern "C" void lsfg_heap_scope(int delta);                   /* heap.cpp: +1 / -1 around building pipelines */
+extern "C" void lsfg_heap_scope(int delta);
+extern "C" void lsfg_heap_always(int on);                    /* heap.cpp: every small block from the arena */
+extern "C" void lsfg_heap_sys(unsigned long long *calls, unsigned long long *bytes);                   /* heap.cpp: +1 / -1 around building pipelines */
 extern "C" void lsfg_heap_arena_stats(size_t *size, size_t *used, size_t *live, size_t *peak, unsigned long long *allocs,
                                       unsigned long long *full);
 extern "C" void lsfg_heap_arena_misses(unsigned long long *bytes, size_t *largest); /* heap.cpp: no-room requests */
@@ -1763,7 +1765,15 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
          * own 32 MiB compile stacks then found no room in the heap's chunk on 13.00). It becomes the heap's arena
          * for small blocks while shaders are compiled (heap.cpp, lsfg_heap_scope). */
         if (stk)
+        {
             lsfg_heap_arena(stk, 32u * 1024u * 1024u);
+            /* v2.0.1: and for every small block from now on, so the game keeps its own heap (heap.cpp) */
+            struct stat hst;
+            const bool game_heap = stat("/data/ps5-fg/switches/heap-game", &hst) == 0;
+            lsfg_heap_always(game_heap ? 0 : 1);
+            flog("/data/ps5-fg/logs/ps5-worker.txt", "heap: small blocks from %s\n",
+                 game_heap ? "the game's heap outside compiles (switch heap-game)" : "our 32 MiB arena (the game's heap left alone)");
+        }
     }
 
     /* 1. load the driver's global vk* functions, then create the instance */

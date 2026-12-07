@@ -136,6 +136,15 @@ static void label_counters_append(void)
 #if G6_MIHAWK
     mh_counters_append();
 #endif
+    {
+        unsigned long long sc = 0, sb = 0, af = 0, aa = 0;
+        size_t az = 0, au = 0, al = 0, ap = 0;
+        lsfg_heap_sys(&sc, &sb);
+        lsfg_heap_arena_stats(&az, &au, &al, &ap, &aa, &af);
+        flog("/data/ps5-fg/logs/ps5-lsfg-run.txt",
+             "heap: game-heap calls %llu (%llu KiB asked) | arena %zu KiB, cut %zu, live %zu, peak %zu KiB, blocks %llu, "
+             "no room %llu\n", sc, sb >> 10, az >> 10, au >> 10, al >> 10, ap >> 10, aa, af);
+    }
     flog("/data/ps5-fg/logs/ps5-lsfg-run.txt",
          "pacing: tsc_hz %llu period_ticks %llu pending_now %lld pending_max %lld bp_waits %llu bp_wait_ms %llu "
          "guard_waits %llu guard_timeouts %llu guard_wait_ms %llu guard_cur_hits %llu guard_strict %llu cur_buf %d "
