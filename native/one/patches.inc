@@ -1,10 +1,13 @@
 /* patches.inc (included by ps5fg.c) - the game patches of patches/PPSA38500.xml, applied by this payload at launch, so
- * the PS Patch System is not needed for them. Each one is switched on by /data/ps5-fg-patch-<id> (the in-game menu's
+ * the PS Patch System is not needed for them. Each one is switched on by /data/ps5-fg/switches/patch-<id> (the in-game menu's
  * "Game patches" page writes them; they apply at the next launch):
  *   fps-unlock | fps-40 | fps-full (one of the three), noblur, pssr-off, fpscounter, weather | weather-story (one of
  *   the two: the story fix wins), gpumem (base PS5),
- *   fov-110 | fov-120 | fov-130 | fov-140 (one of the four: the menu's Field of view); closefix is on unless
- *   /data/ps5-fg-patch-closefix-off (v0.7: no menu row).
+ *   fov-110 | fov-120 | fov-130 | fov-140 (one of the four: the menu's Field of view), pssr-50 (a Pro with PSSR: in
+ *   place of pssr-35, the menu's Upscaler row PSSR 50%); closefix is on unless
+ *   /data/ps5-fg/switches/patch-closefix-off (v0.7: no menu row); lightgfx is on by itself on a base PS5 unless
+ *   /data/ps5-fg/switches/patch-lightgfx-off, on a Pro (or a console not known) only with
+ *   /data/ps5-fg/switches/patch-lightgfx (the menu's Lighter shadows: AUTO / ON / OFF).
  * Then the players' own XML patches (user_patches.inc), in the same stop.
  * m2inj calls one_patch_game (M2INJ_PATCH) once for a new game process, before anything else - before the game check,
  * which then sees "PSSR off" as the 13.00 backport has it (as native/patch/pssroff.elf does).
@@ -36,11 +39,11 @@ static int gp_model(int64_t *mib) {
     return dms < GP_DMS_PLAUSIBLE ? GP_MODEL_UNKNOWN : dms < GP_DMS_BASE_MAX ? GP_MODEL_BASE : GP_MODEL_PRO;
 }
 
-/* PSSR ON (/data/ps5-fg-keep-pssr - experimental, no menu item in v0.5: not yet confirmed on a copy that keeps PSSR;
+/* PSSR ON (/data/ps5-fg/switches/keep-pssr - experimental, no menu item in v0.5: not yet confirmed on a copy that keeps PSSR;
  * the owner's 13.00 backport took it out, see below): the game keeps its PSSR upscaler and frame generation reads
  * the motion vectors from PSSR's apply instead of the fallback's (#73 / #36: the same inputs, 1440p colour, depth and
  * vectors). Three things follow at launch:
- *  - no automatic "PSSR off" (a switched-on /data/ps5-fg-patch-pssr-off is overruled too, and said so);
+ *  - no automatic "PSSR off" (a switched-on /data/ps5-fg/switches/patch-pssr-off is overruled too, and said so);
  *  - a copy whose PSSR check is already off (the PS Patch System's "PSSR off") gets the check's first 3 bytes back -
  *    only when its other 13 bytes are the original stub's and the import slot it jumps through is filled (a system
  *    library, or the stub's own lazy-binding path). The owner's 13.00 backport goes further: its import slot is fixed
@@ -57,20 +60,38 @@ static const uint8_t GP_PSSR_ORIG[16] = {0xff, 0x25, 0x0a, 0x33, 0x48, 0x01, 0x6
 static const uint8_t GP_PSSR_OFF[3] = {0x31, 0xc0, 0xc3};                               /* xor eax,eax; ret */
 /* PSSR at 35 % (bsk, #164, 2026-12-02): on a Pro whose copy keeps PSSR, PSSR is kept by default and the two built-in
  * patches that give its 1344x756 internal picture and the frame rate ("pssr-35", "ps5-preset") go on by themselves -
- * frame generation runs at that size (the render size is read live, #157). /data/ps5-fg-nopssr turns PSSR off as
- * before: the game's own upscaler at its own size, as v0.8; /data/ps5-fg-patch-pssr-35-off and -ps5-preset-off leave
+ * frame generation runs at that size (the render size is read live, #157). /data/ps5-fg/switches/nopssr turns PSSR off as
+ * before: the game's own upscaler at its own size, as v0.8; /data/ps5-fg/switches/patch-pssr-35-off and -ps5-preset-off leave
  * one out. A base PS5, or a copy without PSSR, runs as v0.8. */
-/* (2026-12-03: TAA mode on a Pro - /data/ps5-fg-patch-ps5-preset-taa. PSSR on a Pro flashes where bright sky shows
- * through foliage; the game's own TAA does not. The one switch turns PSSR off, as /data/ps5-fg-nopssr does, and
+/* (2026-12-03: TAA mode on a Pro - /data/ps5-fg/switches/patch-ps5-preset-taa. PSSR on a Pro flashes where bright sky shows
+ * through foliage; the game's own TAA does not. The one switch turns PSSR off, as /data/ps5-fg/switches/nopssr does, and
  * applies the built-in "PS5 preset on PS5 Pro with TAA" in place of the PSSR preset; the module takes the motion
  * snapshot right after the game's upscaler while it is on (m3b3/mvfg.inc, es_install).) */
 static int gp_taa_mode(void) {
     struct stat st;
-    return stat("/data/ps5-fg-patch-ps5-preset-taa", &st) == 0;
+    return stat("/data/ps5-fg/switches/patch-ps5-preset-taa", &st) == 0;
 }
 static int gp_keep_pssr(void) {
     struct stat st;
-    return stat("/data/ps5-fg-nopssr", &st) != 0 && !gp_taa_mode();
+    return stat("/data/ps5-fg/switches/nopssr", &st) != 0 && !gp_taa_mode();
+}
+static int gp_on(const char *id);
+/* V0.10 TEST 5I (owner, 2026-12-06: "we should also allow pro graphics when on taa"): the menu's Graphics row PS5 PRO
+ * (/data/ps5-fg/switches/patch-ps5-preset-off) with GAME TAA. The TAA patch is the PSSR preset's 22 places (the graphics
+ * configuration: make_xml.py ps5_preset) and 22 more reads of the "is this a Pro" byte; with PS5 PRO the 22 of the
+ * preset are left out, as the row already leaves the whole PSSR preset out with PSSR - the Pro's own graphics
+ * configuration with the game's own TAA. 1 = a line of "ps5-preset-taa" this launch leaves as the game has it. */
+static int gp_pro_taa_skip(const struct gp_patch *p, const struct gp_line *ln) {
+    if (strcmp(p->id, "ps5-preset-taa") != 0 || !gp_on("ps5-preset-off"))
+        return 0;
+    for (int i = 0; i < GP_COUNT; i++)
+        if (strcmp(GP_PATCHES[i].id, "ps5-preset") == 0) {
+            for (uint32_t l = 0; l < GP_PATCHES[i].nlines; l++)
+                if (GP_PATCHES[i].lines[l].addr == ln->addr)
+                    return 1;
+            return 0;
+        }
+    return 0;
 }
 /* read-only, before anything is written: can PSSR be live at this launch? (say: log the finding) */
 enum { GP_PSSR_UNREADABLE = -2, GP_PSSR_NO = -1, GP_PSSR_LIVE = 0, GP_PSSR_RESTORE = 1 };
@@ -125,7 +146,7 @@ static void gp_pssr_restore(pid_t pid, uintptr_t base) {
 
 static int gp_on(const char *id) {
     char p[64];
-    snprintf(p, sizeof(p), "/data/ps5-fg-patch-%s", id);
+    snprintf(p, sizeof(p), "/data/ps5-fg/switches/patch-%s", id);
     struct stat st;
     return stat(p, &st) == 0;
 }
@@ -136,9 +157,9 @@ static int gp_is_fps(const char *id) {
 static int gp_is_fov(const char *id) { return strncmp(id, "fov-", 4) == 0; }
 
 /* the players' presets for the in-game menu (m3b3/menu.inc): the module cannot list a folder, so the .txt files of
- * /data/ps5-fg-presets/ (the first 10 by name) go to /data/ps5-fg-preset-list.txt here, a name a line, at launch */
-#define GP_PRESET_DIR "/data/ps5-fg-presets"
-#define GP_PRESET_LIST "/data/ps5-framegen-logs/ps5-fg-preset-list.txt"
+ * /data/ps5-fg/presets/ (the first 10 by name) go to /data/ps5-fg/logs/ps5-fg-preset-list.txt here, a name a line, at launch */
+#define GP_PRESET_DIR "/data/ps5-fg/presets"
+#define GP_PRESET_LIST "/data/ps5-fg/logs/ps5-fg-preset-list.txt"
 #define GP_PRESET_MAX 10
 static int gp_name_cmp(const void *a, const void *b) {
     return strcmp((const char *)a, (const char *)b);
@@ -202,22 +223,22 @@ static const struct gp_res_profile GP_RES_PROFILES[4] = {
     {"fast", "Fast (55%, 2112x1188)", 0x3f0ccccdu /* 0.55f */, 2112u, 1188u},
     {"perf", "Perf (52%, 1984x1116)", 0x3f044674u /* (31 + 0.002) / 60 */, 1984u, 1116u},
 };
-/* a test size: /data/ps5-fg-profile-s<NN> (NN 27..40) renders at NN/60 of 4K - the steps that keep both sides a
+/* a test size: /data/ps5-fg/switches/profile-s<NN> (NN 27..40) renders at NN/60 of 4K - the steps that keep both sides a
  * multiple of 4 (31: 1984x1116, 32: 2048x1152). Returned as GP_RES_CUSTOM + NN; checked before the menu's rows. */
 #define GP_RES_CUSTOM 100
 static int gp_res_profile_want(void) {
     struct stat st;
     for (int nn = 27; nn <= 40; nn++) {
         char p[48];
-        snprintf(p, sizeof(p), "/data/ps5-fg-profile-s%d", nn);
+        snprintf(p, sizeof(p), "/data/ps5-fg/switches/profile-s%d", nn);
         if (stat(p, &st) == 0)
             return GP_RES_CUSTOM + nn;
     }
-    if (stat("/data/ps5-fg-profile-perf", &st) == 0)
+    if (stat("/data/ps5-fg/switches/profile-perf", &st) == 0)
         return 3;
-    if (stat("/data/ps5-fg-profile-fast", &st) == 0)
+    if (stat("/data/ps5-fg/switches/profile-fast", &st) == 0)
         return 2;
-    if (stat("/data/ps5-fg-profile-balanced", &st) == 0)
+    if (stat("/data/ps5-fg/switches/profile-balanced", &st) == 0)
         return 1;
     return 0;
 }
@@ -275,9 +296,9 @@ static void gp_apply_res_profile(pid_t pid, uintptr_t base, int prof, int keep_p
     int ok = 0;
     ok += gp_apply_res_site(pid, base, GP_TAA2U_RES_RVA, GP_TAA2U_ORIG, GP_TAA2U_TAIL, sizeof(GP_TAA2U_ORIG),
                             p->scale_bits, "TAA2U");
-    /* pssr-35 (bsk) is the same site: a Pro that keeps PSSR keeps its 35 % - a profile there would be slower */
+    /* pssr-35 (bsk) / pssr-50 are the same site: a Pro that keeps PSSR keeps its scale - a profile there would be slower */
     if (keep_pssr)
-        out("game patches: profile: PSSR's site left at pssr-35 (the profile sets the game's own upscaler)\n");
+        out("game patches: profile: PSSR's site left at its scale (the profile sets the game's own upscaler)\n");
     else
         ok += gp_apply_res_site(pid, base, GP_PSSR_RES_RVA, GP_PSSR_RES_ORIG, GP_PSSR_RES_TAIL, sizeof(GP_PSSR_RES_ORIG),
                                 p->scale_bits, "PSSR");
@@ -326,13 +347,18 @@ int one_patch_game(int pid) {
     int pssr = GP_PSSR_NO;
     if (keep && model != GP_MODEL_BASE) {
         if (!said)
-            out("PSSR: kept by default on a Pro (PSSR at 35 %%, frame generation at its 1344x756; /data/ps5-fg-nopssr "
-                "turns PSSR off)\n");
+            out("PSSR: kept by default on a Pro (PSSR at %s, frame generation at its %s; /data/ps5-fg/switches/nopssr "
+                "turns PSSR off)\n", gp_on("pssr-50") ? "50 %" : "35 %", gp_on("pssr-50") ? "1920x1080" : "1344x756");
         pssr = gp_pssr_plan((pid_t)pid, base, !said);
         if (pssr == GP_PSSR_UNREADABLE)
             return 0; /* the game's code is not readable yet */
     }
     const int pssr_live = pssr == GP_PSSR_LIVE || pssr == GP_PSSR_RESTORE;
+    /* PSSR at 50 % (owner, 2026-12-05; /data/ps5-fg/switches/patch-pssr-50 = the menu's Upscaler row PSSR 50%): the same site as
+     * pssr-35, so in its place. With it the 128-phase jitter (8 x 2^2 = 32 would do at 2x; more phases cost nothing
+     * and the 35 % tests saw fewer flickering dots with more), and not the 35 % texture bias patch: at 50 % the game's
+     * own formula gives -2.0, nearer its own size's -1.58 than the patch's -1.0 */
+    const int p50 = pssr_live && model == GP_MODEL_PRO && gp_on("pssr-50");
     for (int i = 0; i < GP_COUNT; i++) {
         const char *id = GP_PATCHES[i].id;
         want[i] = gp_on(id);
@@ -363,12 +389,27 @@ int one_patch_game(int pid) {
         }
         /* this build's two own patches: on by default on a Pro where PSSR is live (see gp_keep_pssr) */
         /* (2026-12-03: and the two that belong to PSSR at 35 % - its jitter length and its texture bias; they go with
-         * pssr-35: with /data/ps5-fg-patch-pssr-35-off they stay off too, as the game's own size needs neither) */
+         * pssr-35: with /data/ps5-fg/switches/patch-pssr-35-off they stay off too, as the game's own size needs neither) */
         const int with35 = strcmp(id, "pssr-jitter") == 0 || strcmp(id, "pssr-lodbias") == 0;
+        if (strcmp(id, "pssr-50") == 0 && want[i] && !p50) {
+            if (!said)
+                out("game patches: \"%s\" is switched on, but PSSR is not live on this console / copy - not applied\n",
+                    GP_PATCHES[i].name);
+            want[i] = 0;
+        }
         if (strcmp(id, "pssr-35") == 0 || strcmp(id, "ps5-preset") == 0 || with35) {
-            const int off = gp_on(strcmp(id, "pssr-35") == 0 ? "pssr-35-off" : strcmp(id, "ps5-preset") == 0 ? "ps5-preset-off" :
-                                  strcmp(id, "pssr-jitter") == 0 ? "pssr-jitter-off" : "pssr-lodbias-off") ||
-                            (with35 && gp_on("pssr-35-off"));
+            int off = gp_on(strcmp(id, "pssr-35") == 0 ? "pssr-35-off" : strcmp(id, "ps5-preset") == 0 ? "ps5-preset-off" :
+                            strcmp(id, "pssr-jitter") == 0 ? "pssr-jitter-off" : "pssr-lodbias-off") ||
+                      (with35 && gp_on("pssr-35-off"));
+            if (p50 && (strcmp(id, "pssr-35") == 0 || strcmp(id, "pssr-lodbias") == 0)) {
+                if (want[i] && !said) /* switched on by hand: the same site / not for 50 % */
+                    out("game patches: PSSR 50 %% chosen (/data/ps5-fg/switches/patch-pssr-50): \"%s\" not applied\n",
+                        GP_PATCHES[i].name);
+                want[i] = 0;
+                continue;
+            }
+            if (p50 && strcmp(id, "pssr-jitter") == 0)
+                off = gp_on("pssr-jitter-off"); /* with 50 %, whatever pssr-35-off says */
             if (!pssr_live || model != GP_MODEL_PRO) {
                 if (want[i] && !said)
                     out("game patches: \"%s\" is switched on, but PSSR is not live on this console / copy - not applied\n",
@@ -377,20 +418,20 @@ int one_patch_game(int pid) {
             } else if (!want[i] && !off) {
                 want[i] = 1;
                 if (!said)
-                    out("game patches: \"%s\" on by default in this build (/data/ps5-fg-patch-%s-off turns it off)\n",
+                    out("game patches: \"%s\" on by default in this build (/data/ps5-fg/switches/patch-%s-off turns it off)\n",
                         GP_PATCHES[i].name, id);
             }
         }
         /* the L3+R3 effect's image lifetimes (make_xml.py fx_lifetime): on where the render can go below the output -
          * the Pro's TAA mode, and a base PS5 (no PSSR; GAME TAA's render size is picked live, so at launch it is not
-         * known yet - Tombons' notes; Arctco's base PS5 13.60 at 1080 -> 4K: the 4K artifacts gone). /data/ps5-fg-
+         * known yet - Tombons' notes; Arctco's base PS5 13.60 at 1080 -> 4K: the 4K artifacts gone). /data/ps5-fg/switches/
          * patch-fx-lifetime-off leaves it out */
         if (strcmp(id, "fx-lifetime") == 0 && !want[i] && !pssr_live &&
             (model == GP_MODEL_BASE || (model == GP_MODEL_PRO && gp_taa_mode())) && !gp_on("fx-lifetime-off"))
         {
             want[i] = 1;
             if (!said)
-                out("game patches: \"%s\" on %s (/data/ps5-fg-patch-fx-lifetime-off turns it off)\n",
+                out("game patches: \"%s\" on %s (/data/ps5-fg/switches/patch-fx-lifetime-off turns it off)\n",
                     GP_PATCHES[i].name, model == GP_MODEL_BASE ? "on a base PS5" : "with TAA mode");
         }
         /* the TAA preset: a Pro only, and only with PSSR off (its switch turns PSSR off; on a copy where PSSR could
@@ -401,29 +442,45 @@ int one_patch_game(int pid) {
                     model != GP_MODEL_PRO ? "this is not a PS5 Pro" : "PSSR is still live");
             want[i] = 0;
         }
-        /* the close game fix: on unless /data/ps5-fg-patch-closefix-off (no menu row since v0.7 - it only fixes
+        /* lighter shadows and volumetrics (LPZ Framegen's GFX_FIX, from #170): GPU time back for frame generation on a
+         * base PS5, where 40 -> 120 has the least room - on there by itself, unless /data/ps5-fg/switches/patch-lightgfx-off
+         * (the menu's Game patches page, Lighter shadows OFF). A Pro, or a console not known, keeps the game's graphics
+         * unless /data/ps5-fg/switches/patch-lightgfx (the row's ON). The -off switch wins. */
+        if (strcmp(id, "lightgfx") == 0) {
+            if (gp_on("lightgfx-off")) {
+                if (!said)
+                    out("game patches: \"%s\" off (/data/ps5-fg/switches/patch-lightgfx-off)\n", GP_PATCHES[i].name);
+                want[i] = 0;
+            } else if (!want[i] && model == GP_MODEL_BASE) {
+                want[i] = 1;
+                if (!said)
+                    out("game patches: base PS5: \"%s\" on by default - GPU time for frame generation "
+                        "(/data/ps5-fg/switches/patch-lightgfx-off turns it off)\n", GP_PATCHES[i].name);
+            }
+        }
+        /* the close game fix: on unless /data/ps5-fg/switches/patch-closefix-off (no menu row since v0.7 - it only fixes
          * the hang / CE-108255-1 when the game is closed from the PS menu after loading a save) */
         if (strcmp(id, "closefix") == 0 && !want[i] && !gp_on("closefix-off")) {
             want[i] = 1;
             if (!said)
-                out("game patches: \"%s\" on by default (/data/ps5-fg-patch-closefix-off turns it off)\n",
+                out("game patches: \"%s\" on by default (/data/ps5-fg/switches/patch-closefix-off turns it off)\n",
                     GP_PATCHES[i].name);
         }
-        /* PSSR off, always (unless /data/ps5-fg-keep-pssr): frame generation reads its motion vectors from the
+        /* PSSR off, always (unless /data/ps5-fg/switches/keep-pssr): frame generation reads its motion vectors from the
          * non-PSSR upscaler by default, and with PSSR live a Pro has ~1 GiB less free after the game's GPU block (a
          * tester's 13.00 Pro with the stock code: 24 MiB left, our module's memory failed, black screen). A copy that
          * already has it (a backport, the PS Patch System) is left as it is. */
         if (strcmp(id, "pssr-off") == 0) {
             if (keep) {
                 if (want[i] && !said)
-                    out("game patches: \"%s\" is switched on, but /data/ps5-fg-keep-pssr is there - not applied\n",
+                    out("game patches: \"%s\" is switched on, but /data/ps5-fg/switches/keep-pssr is there - not applied\n",
                         GP_PATCHES[i].name);
                 want[i] = 0;
             } else if (!want[i]) {
                 want[i] = 1;
                 if (!said)
                     out("game patches: \"%s\" switched on automatically (frame generation uses the non-PSSR upscaler; "
-                        "/data/ps5-fg-keep-pssr turns this off, experimental)\n", GP_PATCHES[i].name);
+                        "/data/ps5-fg/switches/keep-pssr turns this off, experimental)\n", GP_PATCHES[i].name);
             }
         }
         n += want[i];
@@ -432,7 +489,7 @@ int one_patch_game(int pid) {
      * frame, timed for 30 fps, and frame generation's 40 -> 120 would run it a third too fast (Peynirli's report,
      * reproduced on the owner's Pro 2026-12-01). "40 LOCK" goes on by itself then - unless a frame-rate patch of the
      * player's own XML is switched on (every one writes the game's frame step at GP_STEP_SITE; since V0.9 TEST 7 such
-     * entries run only with /data/ps5-fg-allow-res-patches, user_patches.inc up_res_entry). The module keeps the
+     * entries run only with /data/ps5-fg/switches/allow-res-patches, user_patches.inc up_res_entry). The module keeps the
      * game at the rate it is timed for either way (loop_label_inline.inc, game_fps_read). */
     if (!fps && gp_on("120hz") && !up_wants_site(GP_STEP_SITE, 4))
         for (int i = 0; i < GP_COUNT; i++)
@@ -480,18 +537,24 @@ int one_patch_game(int pid) {
         if (!want[i])
             continue;
         const struct gp_patch *p = &GP_PATCHES[i];
-        uint32_t orig = 0, already = 0;
+        uint32_t orig = 0, already = 0, used = 0; /* used: the lines this launch writes (gp_pro_taa_skip) */
         for (uint32_t l = 0; l < p->nlines; l++) {
             const struct gp_line *ln = &p->lines[l];
+            if (gp_pro_taa_skip(p, ln))
+                continue;
+            used++;
             if (rd((pid_t)pid, base + ln->addr - GP_BASE, cur, ln->len) != 0)
                 break;
             orig += memcmp(cur, ln->orig, ln->len) == 0;
             already += memcmp(cur, ln->patch, ln->len) == 0;
         }
+        if (used != p->nlines)
+            out("game patches: Graphics PS5 PRO with GAME TAA (/data/ps5-fg/switches/patch-ps5-preset-off): \"%s\" without "
+                "the PS5 preset's %u places - the Pro's own graphics with the game's TAA\n", p->name, p->nlines - used);
         const char *what;
-        if (already == p->nlines)
+        if (already == used)
             what = "already in place";
-        else if (orig + already != p->nlines)
+        else if (orig + already != used)
             what = "SKIPPED: the game's bytes differ (another build or another patch)";
         else {
             /* each line not in place yet, in pieces of at most 64 bytes (up_write: wr() refuses more - the Field of
@@ -504,6 +567,8 @@ int one_patch_game(int pid) {
             for (uint32_t l = 0; l < p->nlines && !failed; l++) {
                 const struct gp_line *ln = &p->lines[l];
                 const uintptr_t at = base + ln->addr - GP_BASE;
+                if (gp_pro_taa_skip(p, ln))
+                    continue; /* the PS5 preset's place, left as the game has it (Graphics PS5 PRO) */
                 if (rd((pid_t)pid, at, cur, ln->len) == 0 && memcmp(cur, ln->patch, ln->len) == 0)
                     continue; /* already these bytes */
                 wrote[nw++] = l;
@@ -527,14 +592,14 @@ int one_patch_game(int pid) {
                 what = why;
             }
         }
-        out("game patches: %s (%u sites): %s\n", p->name, p->nlines, what);
+        out("game patches: %s (%u sites): %s\n", p->name, used, what);
     }
     if (restore)
         gp_pssr_restore((pid_t)pid, base);
     if (res_prof) {
         int keep_pssr = 0;
         for (int i = 0; i < GP_COUNT; i++)
-            if (want[i] && strcmp(GP_PATCHES[i].id, "pssr-35") == 0)
+            if (want[i] && (strcmp(GP_PATCHES[i].id, "pssr-35") == 0 || strcmp(GP_PATCHES[i].id, "pssr-50") == 0))
                 keep_pssr = 1;
         gp_apply_res_profile((pid_t)pid, base, res_prof, keep_pssr, &applied, done, sizeof(done));
     }

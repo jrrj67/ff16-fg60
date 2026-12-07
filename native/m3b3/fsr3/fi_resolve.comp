@@ -22,7 +22,8 @@ layout(push_constant) uniform PC
     uint flags;      // bit 0 = SW 2:10:10:10, bit 1 = copy, bit 2 = hud_mask, bit 3 = cut/stale,
                      // bit 4 = first, bit 5 = hud_extra, bit 6 = hud_always, bit 7 = is_10bit_display,
                      // bit 8 = disable OF fusion (live A/B), bit 12 = the exact UI masks, bit 13 = their debug tint,
-                     // bit 14 = UI motion (mvfg.comp PASS 12 ran this block: its tiles and lists are in Masks)
+                     // bit 14 = UI motion (mvfg.comp PASS 12 ran this block: its tiles and lists are in Masks),
+                     // bit 20 = B was prepped in this block (early timing): B's frame tag is pc.seq
     uint level;
     uint num_levels;
     uint dir;        // generation index (0 or 1)
@@ -297,6 +298,8 @@ bool shadow_move() { return FSR3_SHADOW_MOVE != 0 && (pc.flags & 131072u) != 0u;
  *    resort branch does not take it back). B: its vector is the one scattered here, so tight; A: the frame before's
  *    motion, so looser. */
 bool fill_fix() { return (pc.flags & 262144u) != 0u; }
+/* V0.10 TEST 5H / 5J, bit 21 (fsr3.inc; /data/ps5-fg/switches/noshadowedge turns it off): the shadow's edge */
+bool shadow_edge() { return (pc.flags & 2097152u) != 0u; }
 /* the snap-to-a-real-frame motion cap. 600 px was a guard from before the vectors were known to be exact; at speed the
  * near road moves more, so it snapped two bottom wedges to the unwarped B frame, hard-edged against the warped screen-exit
  * band below them (capture fgcap-g2, 2026-12-03: the seam at row 1932). With fill_fix(): 1600 px (a cut is far beyond). */
@@ -334,6 +337,7 @@ bool same_surface_z(float zA0, float zB0, float zP)
  * 10 red      neither: B               11 dark red neither: A
  * 12 violet   neither: held (unwarped) 13 sky blue HUD (nearer real frame)
  * 14 cream    shadow on moving ground: ground warped, shadow kept (bit 17, in place of 3 / 7 / 9 / 12)
+ * 15 lime     the shadow's edge: the warped sample nearer the same place's brightness (bit 21, TEST 5J)
  * Holes (no forward-projected texel reached o) are striped darker. */
 bool dbg_on() { return (pc.flags & 2048u) != 0u; }
 /* branches, not a constant array: a dynamically indexed local array stays an OpVariable Function after spirv-opt,
@@ -354,6 +358,7 @@ vec3 dbg_col(int b)
     if (b == 11) return vec3(128.0, 0.0, 0.0);
     if (b == 12) return vec3(160.0, 0.0, 160.0);
     if (b == 14) return vec3(255.0, 255.0, 160.0);
+    if (b == 15) return vec3(160.0, 255.0, 0.0);
     return vec3(128.0, 192.0, 255.0);
 }
 /* bit 19 with bit 11 (the PC replay only, native/tools/replay: never set on the console): the branch itself, exactly -
@@ -375,6 +380,13 @@ void main()
     int dbg = 13;
 
     uint tCur = tags.tag[12u + slot_of(pc.seq)];
+    /* bit 20 (V0.10 TEST 5E, the early timing): B's motion was prepped by THIS block's fi_mv_prep (fsr3.inc next_slot ==
+     * curr_slot), its frame tag a store a few dispatches back - in the same 64-byte line as the HUD words pass 7 reads
+     * beside the prep, so this read can still return the slot's old frame (owner's Pro, TEST 5D: EARLY without the
+     * stale-motion jerks, but every generated frame a copy of B - "basically no fg on early"). The late timing and the
+     * early one before TEST 5D read a tag the block before wrote. The CPU knows the prep ran: B's tag is this block's. */
+    if ((pc.flags & 1048576u) != 0u)
+        tCur = pc.seq;
     uint tPrv = tags.tag[12u + slot_of(pc.seq - 1u)];
     bool mvCorruptCur = (tags.tag[224u + slot_of(pc.seq)] >= 64u);
     bool mvCorruptPrv = (tags.tag[224u + slot_of(pc.seq - 1u)] >= 64u);
@@ -415,7 +427,10 @@ void main()
     bool phone_up   = hudExtra && element_up(3u, hudFresh);
     bool notif_up   = hudExtra && element_up(4u, hudFresh);
 
-    if (map_up && (hudAlways ? (o.x >= 40 && o.x < 720 && o.y >= 1720 && o.y < 2150) : on_minimap(c, 0.0)))
+    /* TEST 5N: always on holds the panel's own rounded rectangle as well (its rim icons get the strip rules below);
+     * the old 40..720 x 1720..2150 rectangle held a 680x430 box of the road at the game's rate (a tester's video at
+     * speed, 2026-12-06) */
+    if (map_up && on_minimap(c, 0.0))
     {
         vec4 hold = t < 0.5 ? texelFetch(frameA, o, 0) : texelFetch(frameB, o, 0);
         imageStore(outImg, o, dbg_on() ? dbg_px(hold, 1) : hold);
@@ -529,10 +544,24 @@ void main()
      * are the frame before's motion: at speed they differ from the scattered field, a hard line along the band's inner
      * edge (tinted capture fgcap-g4t, 2026-12-03: rows 1980+ "A only" against the warped road above). */
     bool exitBand = false;
+    /* TEST 5O (MOTION's exit-band fix, mvfg.comp, ported; tester Chris: "the UI seems to peel away the faster I drive" -
+     * the band at the screen's bottom at speed, along the minimap too). Near road moves faster the lower it is, so one
+     * vector stretched the band, and its A samples were thrown out (the depth test against the seam's depth; the A-side
+     * velocity tests against this frame's motion while A's own vectors are the frame before's: 209 px against 472 at
+     * 178 km/h): the band showed the nearer real frame, unwarped. And B's own vector HERE (farther, slower road) found
+     * only the band's lower part; its upper part went to A's own vectors below (about half the motion: a lagging strip).
+     * Now (exitX): the band is every hole whose seam content (the scattered texel inward) would be off the screen in B;
+     * its motion is carried on past the edge with B's own gradient there, its depth is A's at the sample, and the A-side
+     * tests compare A's own vector with A's own motion predicted for this content. /data/ps5-fg/switches/noexitfix
+     * (bit 22) leaves it out; exitdebug (bit 23) tints the holes. */
+    bool exitX = false;
+    vec2 mAx = vec2(0.0); /* exitX: A's own vector predicted for this content, 4K px */
+    const bool exitFix = (pc.flags & 4194304u) == 0u;
     if (fill_fix() && hole && hasPrevDepth && !mvCorruptPrv && dot(dmB0.xy, dmB0.xy) > 64.0)
     {
         const vec2 qBt = c - (1.0 - t) * dmB0.xy;
-        if (qBt.x < 0.0 || qBt.y < 0.0 || qBt.x >= fsz.x || qBt.y >= fsz.y)
+        const bool offB = qBt.x < 0.0 || qBt.y < 0.0 || qBt.x >= fsz.x || qBt.y >= fsz.y;
+        if (offB || exitFix)
         {
             const vec2 d = normalize(dmB0.xy) * 12.0;
             vec2 p = c;
@@ -544,14 +573,55 @@ void main()
                 const vec4 gn = texelFetch(gameMvField, to_m720(p, hiM), 0);
                 if (gn.w >= 1.5)
                 {
-                    const vec2 qf = c + t * gn.xy;
-                    if (qf.x >= 0.0 && qf.y >= 0.0 && qf.x < fsz.x && qf.y < fsz.y && dot(gn.xy, gn.xy) < mv_cap2())
+                    const vec2 me = gn.xy;
+                    const vec2 qf = c + t * me;
+                    const vec2 qBe = c - (1.0 - t) * me;
+                    if ((offB || qBe.x < 0.0 || qBe.y < 0.0 || qBe.x >= fsz.x || qBe.y >= fsz.y) &&
+                        qf.x >= 0.0 && qf.y >= 0.0 && qf.x < fsz.x && qf.y < fsz.y && dot(me, me) < mv_cap2())
                     {
-                        mGame = gn.xy;
+                        mGame = me;
                         m2 = dot(mGame, mGame);
                         zP = to_z(gn.z);
                         exitBand = true;
                         aOwn = true;
+                        if (exitFix && m2 > 64.0)
+                        {
+                            /* u: inward. The seam's content (at p) is at be in B and at sa in A; each frame's own
+                             * vectors 48 px further in give that frame's gradient along u */
+                            const vec2 u = normalize(me);
+                            const vec2 be = clamp(p - (1.0 - t) * me, vec2(0.5), fsz - 0.5);
+                            const vec2 bi = clamp(be + 48.0 * u, vec2(0.5), fsz - 0.5);
+                            const vec2 sa = clamp(p + t * me, vec2(0.5), fsz - 0.5);
+                            const vec2 ai = clamp(sa + 48.0 * u, vec2(0.5), fsz - 0.5);
+                            const float lb = dot(bi - be, u), la = dot(ai - sa, u);
+                            if (lb > 24.0 && la > 24.0)
+                            {
+                                /* B's vector grows by k a px outwards: this content's B position x solves
+                                 * x = c - (1 - t) (me + k s), s its distance out from be */
+                                const vec2 k = (texelFetch(dmCurr, to_m720(be, hiM), 0).xy -
+                                                texelFetch(dmCurr, to_m720(bi, hiM), 0).xy) / lb;
+                                const float den = 1.0 - (1.0 - t) * dot(k, u);
+                                if (den > 0.35)
+                                {
+                                    const float lm = sqrt(m2);
+                                    const float sx = clamp(dot(p - c, u) / den, 0.0, 1.5 * lm);
+                                    vec2 mx = me + k * sx;
+                                    if (dot(mx, mx) > 6.25 * m2)
+                                        mx = me;
+                                    const vec2 qx = c + t * mx;
+                                    if (qx.x >= 0.0 && qx.y >= 0.0 && qx.x < fsz.x && qx.y < fsz.y)
+                                    {
+                                        const vec2 a0 = texelFetch(dmPrev, to_m720(sa, hiM), 0).xy;
+                                        mAx = a0 + (a0 - texelFetch(dmPrev, to_m720(ai, hiM), 0).xy) / la *
+                                                       clamp(dot(sa - qx, u), 0.0, 1.5 * lm);
+                                        mGame = mx;
+                                        m2 = dot(mx, mx);
+                                        zP = to_z(texelFetch(dmPrev, to_m720(qx, hiM), 0).z);
+                                        exitX = true;
+                                    }
+                                }
+                            }
+                        }
                     }
                     break;
                 }
@@ -591,6 +661,7 @@ void main()
         zP = min(zA0, zB0);
         hole = false;
         exitBand = false;
+        exitX = false;
         aOwn = true;
     }
     // 1. Bottom/side screen-exit hole recovery while driving fast (road exiting bottom strip)
@@ -662,13 +733,16 @@ void main()
         // 2026-12-01 (debug capture 13592..13594, police car at speed): evaluated whether or not the depth test above
         // passed. Where the bumper is 6-10 % nearer than the road, the depth test failed first, velRejA stayed false,
         // and the last-resort branch's looser 10 % test took the bumper back: a bumper-coloured slab on the road.
-        if (!mvCorruptPrv && m2 > 64.0 && dot(dmA0.xy, mGame) > 0.25 * m2 && dot(dmA.xy, mGame) < 0.20 * m2)
+        /* exitX (TEST 5O): A's own vectors are the frame before's - against A's own motion predicted for this content */
+        const vec2 mRef = exitX ? mAx : mGame;
+        const float r2 = dot(mRef, mRef);
+        if (!mvCorruptPrv && m2 > 64.0 && dot(dmA0.xy, mRef) > 0.25 * r2 && dot(dmA.xy, mRef) < 0.20 * r2)
         {
             visA = false;
             velRejA = true;
         }
         if (fill_fix() && visA && (!aOwn || exitBand) && !mvCorruptPrv && m2 > 16.0 &&
-            length(dmA.xy - mGame) > 0.35 * sqrt(m2) + 8.0)
+            length(dmA.xy - mRef) > 0.35 * sqrt(r2) + 8.0)
         {
             visA = false;
             velRejA = true;
@@ -679,12 +753,12 @@ void main()
          * passed, and against the 720p neighbours too (any one that is the car's throws the sample out) */
         if (fill_fix() && exitBand && !velRejA && !mvCorruptPrv && m2 > 16.0)
         {
-            const float lim = 0.35 * sqrt(m2) + 8.0;
-            bool other = length(dmA.xy - mGame) > lim;
+            const float lim = 0.35 * sqrt(r2) + 8.0;
+            bool other = length(dmA.xy - mRef) > lim;
             for (int k = 0; k < 4 && !other; ++k)
             {
                 const ivec2 dk = ivec2(k == 0 ? 2 : (k == 1 ? -2 : 0), k == 2 ? 2 : (k == 3 ? -2 : 0));
-                other = length(texelFetch(dmPrev, clamp(ra + dk, ivec2(0), hiM), 0).xy - mGame) > lim;
+                other = length(texelFetch(dmPrev, clamp(ra + dk, ivec2(0), hiM), 0).xy - mRef) > lim;
             }
             if (other)
             {
@@ -863,7 +937,23 @@ void main()
     }
     else if (visA && visB)
     {
-        if (dw <= blendThr)
+        /* V0.10 TEST 5J (bit 21, /data/ps5-fg/switches/noshadowedge = off): the box around the car at speed (owner,
+         * 2026-12-06; captures guard5-fsr3-real-064853, debug view guard5-fsr3-dbg-065053: branch 3 in a band along
+         * the shadow's edge). The car's shadow stays put on the screen while the road runs under it; near its edge
+         * one warped sample is in the shadow and the other in the light - in a band as wide as the road moves in a
+         * frame, and at the band's far side on the shadow's soft edge (MOTION's captures edge5-motion-071453: a dotted
+         * echo of the outline behind the shadow). The same place barely changes: its brightness is the light the point
+         * arriving here has at time t; the warped sample whose brightness is clearly the nearer to it shows that point
+         * under that light - it alone, moving with the road (debug view: lime). */
+        const vec3 Y = vec3(0.299, 0.587, 0.114);
+        float lU = dot(u0, Y), eA = abs(dot(cA, Y) - lU), eB = abs(dot(cB, Y) - lU);
+        if (shadow_edge() && sameSurfO && du < 24.0 && dw > 20.0 && max(eA, eB) > 20.0 &&
+            min(eA, eB) < 0.4 * max(eA, eB))
+        {
+            outRgb = eA < eB ? cA : cB;
+            dbg = 15;
+        }
+        else if (dw <= blendThr)
         {
             outRgb = mix(cA, cB, t);
             dbg = 2;
@@ -875,13 +965,13 @@ void main()
         {
             float dAu = max3(abs(cA - u0));
             float dBu = max3(abs(cB - u0));
+            dbg = 3;
             if (shadow_move())
                 outRgb = mix(cA, cB, t), shSrc = 2;
             else if (min(dAu, dBu) < max(du * 1.5, 16.0))
                 outRgb = (dAu < dBu) ? cA : cB;
             else
                 outRgb = holdCol;
-            dbg = 3;
         }
         else
         {
@@ -1145,5 +1235,12 @@ void main()
             tint *= 0.45;
         outRgb = dbg_ids() ? vec3(float(dbg) * 16.0, hole ? 255.0 : 0.0, 0.0) : mix(outRgb, tint, 0.5);
     }
+    /* TEST 5O's exit band made visible (bit 23, /data/ps5-fg/switches/exitdebug, as MOTION's), holes only: green -
+     * carried on past the edge, A's sample kept; yellow - carried on, A's sample thrown out; orange - the band without
+     * the carry; blue - another hole */
+    if ((pc.flags & 8388608u) != 0u && hole)
+        outRgb = mix(outRgb, (exitX ? (visA ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 1.0, 0.0)) : exitBand ? vec3(1.0, 0.5, 0.0)
+                                                                                             : vec3(0.0, 0.4, 1.0)) *
+                                 (is_10bit() ? 166.0 : 255.0), 0.35);
     imageStore(outImg, o, encode_px(outRgb, pxB0.a));
 }

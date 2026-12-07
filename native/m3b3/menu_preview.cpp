@@ -9,7 +9,8 @@
  * payload's list, menu.inc), 4 the same page with no patches found, 5 upscaling (the menu's page 4: Upscaler digit 0 OFF
  * greys the Render resolution row, 1 GAME TAA). The Preset row lists the four built-in presets and
  * a sample of the players' own; its digit past them shows CUSTOM.
- * The raw frames are linear (row-major) 3840 x 2176 texels of 4 bytes, in the display format. */
+ * The raw frames are linear (row-major) 3840 x 2176 texels of 4 bytes, in the display format.
+ * MD_THEME=<n> (environment): the menu's style n (MD_THEME_NAMES; default MD_THEME_DEFAULT, REFINED). */
 #include <chrono>
 #include <stdlib.h>
 
@@ -33,7 +34,7 @@ static void xml_samples(bool empty)
     };
     if (empty)
         row("◈", "No XML patches found", 0, NONE,
-            "Put .xml files in /data/ps5-fg-patches/ (or use the PS\nPatch System's file), then launch the game again.",
+            "Put .xml files in /data/ps5-fg/patches/ (or use the PS\nPatch System's file), then launch the game again.",
             true);
     else
     {
@@ -60,23 +61,36 @@ static void page_samples(const int *v, bool hdr, int out_now, int render_top)
     for (int id = 0; id < IT_COUNT; id++)
         s.v[id] = v[id];
     s.hdr = hdr;
-    static const char *const NAMES[] = {"AUTO", "QUALITY", "PERFORMANCE", "NIGHT DRIVE", "CUSTOM"};
-    s.npresets = 4;
-    for (int k = 0; k < 5; k++)
-        s.preset_names[k] = NAMES[k];
-    static const char *const HELP[] = {
+    /* the built-in presets as menu.inc's mp_builtin makes them (V0.10 TEST 5K): a Pro has QUALITY, a base PS5 not */
+    const bool pro = getenv("MD_PRO") != nullptr;
+    static const char *const NAMES_PRO[] = {"AUTO", "QUALITY", "BALANCED", "PERFORMANCE", "NIGHT DRIVE", "CUSTOM"};
+    static const char *const NAMES_BASE[] = {"AUTO", "BALANCED", "PERFORMANCE", "NIGHT DRIVE", "CUSTOM"};
+    const int np = pro ? 5 : 4;
+    s.npresets = np;
+    for (int k = 0; k <= np; k++)
+        s.preset_names[k] = pro ? NAMES_PRO[k] : NAMES_BASE[k];
+    static const char *const HELP_PRO[] = {
         "Recommended for this PS5 Pro and its 120 Hz screen:\nSets 40→120 · MOTION · sharp LOW · blur OFF",
-        "The best picture: MOTION, sharper, the cinema grade:\nSets 40→120 · MOTION · sharp MED · color CINEMA · blur OFF",
-        "The most GPU headroom: FSR3, no sharpening:\nSets 40→120 · FSR3 · sharp OFF · blur OFF",
-        "Yours, from /data/ps5-fg-presets/night-drive.txt:\nSets FSR3 · sharp MED · color CINEMA",
+        "Best picture: PRO graphics, PSSR NATIVE (next launch):\nSets 30→60 · MOTION · sharp MED · color CINEMA · blur OFF",
+        "PS5 PRO graphics, PSSR 35% (next launch):\nSets 40→120 · MOTION · sharp LOW · blur OFF",
+        "Most headroom: PS5 graphics, PSSR 35% (next launch):\nSets 40→120 · FSR3 · sharp OFF · blur OFF",
+        "Yours, from /data/ps5-fg/presets/night-drive.txt:\nSets FSR3 · sharp MED · color CINEMA",
         "Your own mix. Left / right picks a preset (presets\nleave the overlay, skip intro and XML patches alone)."};
-    const int p = v[IT_PRESET] >= 0 && v[IT_PRESET] <= 4 ? v[IT_PRESET] : 4;
-    s.preset_help = HELP[p];
-    s.save_help = "Saves these settings as a .txt file in /data/ps5-fg-\npresets/: it joins the Preset row. Share it with others.";
+    static const char *const HELP_BASE[] = {
+        "Recommended for this base PS5 and a 60 Hz screen:\nSets 30→60 · MOTION · sharp OFF · blur OFF",
+        "The game’s own 1440p, Upscaler OFF (at once):\nSets 30→60 · MOTION · sharp OFF · blur OFF",
+        "Most headroom: GAME TAA 1080p → 1440p (at once):\nSets 30→60 · FSR3 · sharp OFF · blur OFF",
+        "Yours, from /data/ps5-fg/presets/night-drive.txt:\nSets FSR3 · sharp MED · color CINEMA",
+        "Your own mix. Left / right picks a preset (presets\nleave the overlay, skip intro and XML patches alone)."};
+    const int p = v[IT_PRESET] >= 0 && v[IT_PRESET] <= np ? v[IT_PRESET] : np;
+    s.preset_help = pro ? HELP_PRO[p] : HELP_BASE[p];
+    s.save_help = "Saves these settings as a .txt file in /data/ps5-fg/switches/\npresets/: it joins the Preset row. Share it with others.";
     s.out_now = out_now >= 0 ? out_now : v[IT_OUTPUT];
     s.render_top = render_top;
     s.pro = getenv("MD_PRO") != nullptr;         /* MD_PRO=1: a PS5 Pro (the Upscaling page's first row) */
     s.pro_taa = getenv("MD_PRO_TAA") != nullptr; /* MD_PRO_TAA=1: launched in the Pro's TAA mode */
+    s.pro_p50 = getenv("MD_PRO_P50") != nullptr; /* MD_PRO_P50=1: launched with PSSR at 50 % */
+    s.pro_pnat = getenv("MD_PRO_PNAT") != nullptr; /* MD_PRO_PNAT=1: launched with PSSR at the game's own size */
     s.render_off = v[IT_UPSCALER] != UPS_TAA; /* the Render resolution row greyed while the Upscaler is OFF */
     s.out_off = v[IT_UPSCALER] != UPS_TAA; /* the Output row greyed while the Upscaler is OFF */
     s.ups_stuck = false;
@@ -121,6 +135,7 @@ int main(int argc, char **argv)
     md_view v = {};
     v.sel = atoi(argv[1]);
     v.hdr = atoi(argv[2]) != 0;
+    v.theme = getenv("MD_THEME") ? atoi(getenv("MD_THEME")) : MD_THEME_DEFAULT;
     v.page = argc > 6 ? atoi(argv[6]) : 0;
     xml_samples(v.page == 4);
     if (v.page == 4)
@@ -165,6 +180,13 @@ int main(int argc, char **argv)
     check("upscaler stuck", 0, MD_UPS_STUCK_HELP);
     check("render off", 0, MD_RENDER_OFF_HELP);
     check("output off", 0, MD_OUT_OFF_HELP);
+    check("pro graphics", 0, MD_PROGFX_HELP[0]), check("pro graphics", 1, MD_PROGFX_HELP[1]);
+    check("pro graphics taa", 0, MD_PROGFX_TAA_HELP[0]), check("pro graphics taa", 1, MD_PROGFX_TAA_HELP[1]);
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++)
+            if (MD_UPS_PRO_NEXT_HELP[i][j])
+                check("pro upscaler next", i * 4 + j, MD_UPS_PRO_NEXT_HELP[i][j]);
+    check("render pssr native", 0, MD_RENDER_PSSRNAT_PRO_HELP);
     for (int page = 0; page < MD_PAGES; page++)
     {
         int n = 0;
@@ -200,7 +222,20 @@ int main(int argc, char **argv)
     uint16_t *scv = (uint16_t *)aligned_alloc(64, (size_t)MS_W * MS_H * 8u);
     uint32_t *scol = (uint32_t *)aligned_alloc(64, (size_t)MS_TW * MS_TH * MD_TILE_TEXELS * 4u);
     uint8_t *salpha = (uint8_t *)aligned_alloc(64, (size_t)MS_TW * MS_TH * MD_TILE_TEXELS);
-    const md_stats_view sv = {40, 120, 63, 71, 47, 2230, 38, 186};
+    md_stats_view sv = {40, 120, 63, 71, 47, 2230, 38, 186};
+    sv.lag_ms = getenv("MD_NO_LAG") ? -1 : 21; /* MD_NO_LAG=1: the LAG / DISP rows as "--" */
+    sv.shown_ms = getenv("MD_NO_LAG") ? -1 : 35;
+    /* MD_GRAPH=1: the frame time graph in its place - 40 -> 120 at 120 Hz (8.33 ms) with a held frame now and then
+     * (16.67 ms), a dip (25 / 33 ms) and one long one (50 ms, clipped at the top) */
+    static uint16_t ft[MS_GRAPH_MAX];
+    if (getenv("MD_GRAPH"))
+    {
+        for (int i = 0; i < MS_GRAPH_MAX; i++)
+            ft[i] = (uint16_t)(i % 97 == 40 || i % 131 == 7 ? 1667 : 833 + (i * 37 % 9) - 4);
+        ft[200] = 2500, ft[201] = 3333, ft[202] = 1667, ft[290] = 5000;
+        sv.ft = ft, sv.ft_n = getenv("MD_GRAPH_N") ? atoi(getenv("MD_GRAPH_N")) : MS_GRAPH_MAX;
+        sv.slot_ms = 1000.f / 119.88f;
+    }
     t0 = std::chrono::steady_clock::now();
     md_render_stats(scv, sv);
     md_convert(scv, scol, salpha, v.hdr, MS_W, MS_H);

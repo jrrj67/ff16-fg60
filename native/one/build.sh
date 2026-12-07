@@ -79,7 +79,7 @@ if [ "$VARIANT" = 60 ]; then
   (cd "$HERE/v60" && "$LLD_BIN" -m elf_x86_64 -r -b binary -o vk_blob.o vk.bin)
   VKBIN="$HERE/v60/vk.bin"; VKO="$HERE/v60/vk_blob.o"; OUT=ps5-fg-60.elf; DEFS=-DONE_60=1
 elif [ "$VARIANT" = 120 ]; then
-  grep -aq 'mvfg: descriptor sets' "$M3/vk.bin" || { echo "m3b3/vk.bin is not an mvfg module: run the mvfg build first"; exit 1; }
+  grep -aqE 'mvfg: descriptor sets|mvfg: needs mvview' "$M3/vk.bin" || { echo "m3b3/vk.bin is not an mvfg module: run the mvfg build first"; exit 1; }
   [ -f "$M3/vk_blob.o" ] && [ ! "$M3/vk.bin" -nt "$M3/vk_blob.o" ] || { echo "vk_blob.o is older than vk.bin: rebuild m3b3"; exit 1; }
   VKBIN="$M3/vk.bin"; VKO="$M3/vk_blob.o"; OUT=ps5-fg.elf; DEFS=-DONE_60=0
 else

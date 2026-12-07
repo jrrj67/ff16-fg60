@@ -7,15 +7,15 @@
  *    (0x62ebac5): 0 -> bias 0; 1 -> log2(render w +0x44 / output w +0x4c) - 1 (0x62ecda5); 2 -> the float at +0xb0.
  *    When the result differs from the global 0xe392a48 it stores it and re-makes the sampler descriptors itself
  *    (0x62ecded..0x62ece65 -> 0x394d3f0): every sampler in use, the bias in 1/16 steps toward zero. No device reset.
- *  - With /data/ps5-fg-lodbias-auto we write mode 1 from the apply hook right before the original apply (same
+ *  - With /data/ps5-fg/switches/lodbias-auto we write mode 1 from the apply hook right before the original apply (same
  *    thread, nothing races), only while render < output: 1080 -> 1440 gives -1.415 (-1.375 in the samplers). The
  *    game computes it from the sizes of each apply, so a live render change (upscale_live.inc) is followed by itself;
  *    if the game's reset puts its own mode back, the next apply writes ours again.
  *  - No switch, or render at the output size: the game's own mode back (nothing written if we never wrote). Before
  *    the first write the game's mode must be 0..2, else nothing is written this session (logged). */
 
-#define LB_LOG "/data/ps5-framegen-logs/ps5-worker.txt"
-#define LB_FLAG "/data/ps5-fg-lodbias-auto"
+#define LB_LOG "/data/ps5-fg/logs/ps5-worker.txt"
+#define LB_FLAG "/data/ps5-fg/switches/lodbias-auto"
 #define LB_BIAS_NOW (GAME_BASE + 0xe392a48ull) /* float: the bias the samplers were last made with */
 
 static volatile bool g_lb_want = false; /* worker -> hook */
@@ -28,6 +28,10 @@ static uint32_t g_lb_saved_mode = 0;
 /* the apply hook (mvview.inc), right before the original apply */
 static void lb_apply_before(uint64_t b)
 {
+#if G6_FF16
+    (void)b;
+    return;
+#endif
     if (b != MV_OBJ_FALLBACK || !mv_plausible(b))
         return;
     volatile uint32_t *const mode = (volatile uint32_t *)(uintptr_t)(b + 0xa8);

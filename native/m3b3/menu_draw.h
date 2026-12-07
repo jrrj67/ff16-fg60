@@ -8,7 +8,9 @@
  *                  top byte) for SDR; packed 2:10:10:10 PQ BT.2020 (1.0 = 203 cd/m2) plus an alpha byte a texel for HDR.
  *   md_copy_frame: a whole frame copied into a display buffer (streaming stores), the region's tiles blended with the
  *                  menu on the way (dst = menu + frame * (1 - alpha)); the display buffer itself is never read.
- * The design follows the approved mock-up (a neon panel: magenta -> violet -> cyan border, glowing selection, pills).
+ * The design follows the approved mock-up (a neon panel: magenta -> violet -> cyan border, glowing selection, pills):
+ * the CLASSIC style (md_render_classic). V0.10 adds ten more (menu_themes.h, owner: "add like 4 more variations and
+ * have them all in there and the ability to switch between them"): Triangle / Square step through them (menu.inc).
  * Text: DejaVu Sans (menu_font.h, gen_menu_font.py; license third_party/dejavu-fonts/LICENSE). */
 #pragma once
 #include <immintrin.h>
@@ -34,13 +36,13 @@
 #define MD_TILE_TEXELS 16384u
 #define MD_BUF_TPR 30u /* tiles in a display-buffer row (3840 / 128) */
 #ifndef MD_VERSION
-#define MD_VERSION "V0.10 TEST 2"
+#define MD_VERSION "V0.10 TEST 5P"
 #endif
 #ifndef G6_FSR3
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
 #endif
 
-/* ---- the items: each one maps to /data/ps5-fg-* switches (menu.inc). Four pages of them - the main page, Tuning,
+/* ---- the items: each one maps to /data/ps5-fg/switches/<name> switches (menu.inc). Four pages of them - the main page, Tuning,
  * Game patches and Upscaling, each showing only the rows that apply now (md_build_pages) - and one with the players'
  * own XML patches (built at run time, menu.inc). Circle goes back a page, or closes the menu on the main page. ---- */
 enum
@@ -53,7 +55,7 @@ enum
     IT_TUNING,  /* -> the tuning page */
     IT_PATCHES, /* -> the game patches page */
     IT_HUD,     /* tuning */
-    IT_UIMASK,  /* the exact UI masks (mvfg.inc): /data/ps5-fg-nouimask, /data/ps5-fg-uimaskdebug */
+    IT_UIMASK,  /* the exact UI masks (mvfg.inc): /data/ps5-fg/switches/nouimask, /data/ps5-fg/switches/uimaskdebug */
     IT_SCENE,
     IT_GUARD,
     IT_FLOW,
@@ -70,14 +72,23 @@ enum
     IT_RENDER,  /* upscaling: the render resolution, live */
     IT_UPSCALE, /* the main page: -> the upscaling page */
     IT_UPSCALER, /* upscaling: the upscaler the game uses (MD_UPS_*) */
-    IT_ANTILAG,  /* tuning: Anti-Lag 2-style pre-input pacer (/data/ps5-fg-antilag) */
-    IT_TAAMODE,  /* game patches: PS5 Pro, PSSR at 35 % or the game's TAA (/data/ps5-fg-patch-ps5-preset-taa, next launch) */
-    IT_ULKEEP,   /* upscaling: the Upscaling picks kept across launches (/data/ps5-fg-upscale-keep, upscale_live.inc) */
-    IT_LODBIAS,  /* upscaling: the game's texture LOD bias (lod_bias.inc, /data/ps5-fg-lodbias-auto) */
-    IT_FOV,      /* game patches: Field of view (/data/ps5-fg-patch-fov-110 .. -140, next launch) */
+    IT_ANTILAG,  /* tuning: Anti-Lag 2-style pre-input pacer (/data/ps5-fg/switches/antilag) */
+    IT_TAAMODE,  /* game patches: PS5 Pro, PSSR at 35 % / 50 %, the game's TAA or PSSR at the game's own size (0 / 1 / 2 / 3:
+                  * /data/ps5-fg/switches/patch-pssr-50, /data/ps5-fg/switches/patch-ps5-preset-taa,
+                  * /data/ps5-fg/switches/patch-pssr-35-off (V0.10 TEST 5I); next launch) */
+    IT_ULKEEP,   /* upscaling: the Upscaling picks kept across launches (/data/ps5-fg/switches/upscale-keep, upscale_live.inc) */
+    IT_LODBIAS,  /* upscaling: the game's texture LOD bias (lod_bias.inc, /data/ps5-fg/switches/lodbias-auto) */
+    IT_FOV,      /* game patches: Field of view (/data/ps5-fg/switches/patch-fov-110 .. -140, next launch) */
     IT_WSTORY,   /* game patches: Story Mode Weather Fix (VI-Patch's Weather fix 3.3: the season follows the story
-                  * chapter; /data/ps5-fg-patch-weather-story, next launch; one weather patch at a time with
+                  * chapter; /data/ps5-fg/switches/patch-weather-story, next launch; one weather patch at a time with
                   * IT_WEATHER) */
+    IT_LIGHTGFX, /* game patches: lighter shadows and volumetrics (LGFX_*: /data/ps5-fg/switches/patch-lightgfx,
+                  * /data/ps5-fg/switches/patch-lightgfx-off; native/one/patches.inc, next launch) */
+    IT_TIMING,   /* tuning: each block right after its own frame, or a frame later (early.inc, /data/ps5-fg/switches/late) */
+    IT_GRAPH,    /* tuning: the live frame time graph in the stats overlay's place (/data/ps5-fg/switches/graph, at once) */
+    IT_PROGFX,   /* upscaling, a Pro (PSSR or, since V0.10 TEST 5I, GAME TAA): the base PS5's graphics preset (the default) or
+                  * the Pro's own (/data/ps5-fg/switches/patch-ps5-preset-off: native/one/patches.inc leaves "ps5-preset" out,
+                  * or the same 22 places of "ps5-preset-taa"; next launch) */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -126,6 +137,12 @@ enum
     BLUR_ON,
     BLUR_OFF
 };
+enum /* Lighter shadows (native/one/patches.inc): AUTO = on for a base PS5 by itself, off on a Pro */
+{
+    LGFX_AUTO,
+    LGFX_ON,  /* /data/ps5-fg/switches/patch-lightgfx */
+    LGFX_OFF  /* /data/ps5-fg/switches/patch-lightgfx-off */
+};
 enum
 {
     OVL_OFF,
@@ -144,8 +161,8 @@ enum
 enum
 {
     UPS_OFF,  /* the game's upscaler as shipped: no hook in it (the default) */
-    UPS_TAA,  /* the game's own TAA upscaler, with the live render resolution (/data/ps5-fg-upscaler-taa) */
-    UPS_PSSR, /* PSSR, kept on a PS5 Pro (/data/ps5-fg-keep-pssr): shown only */
+    UPS_TAA,  /* the game's own TAA upscaler, with the live render resolution (/data/ps5-fg/switches/upscaler-taa) */
+    UPS_PSSR, /* PSSR, kept on a PS5 Pro (/data/ps5-fg/switches/keep-pssr): shown only */
     UPS_COUNT
 };
 #define MD_UPS_PICK 2
@@ -153,21 +170,36 @@ static const char *const MD_UPS_NAMES[UPS_COUNT] = {"OFF", "GAME TAA", "PSSR"};
 static const char *const MD_UPS_HELP[UPS_COUNT] = {
     "The game’s upscaler as shipped, nothing changed in it.\nEach launch starts here unless Keep after restart is ON.",
     "The game’s own TAA upscales from the render resolution\nbelow, until the game closes. OFF: native at once.",
-    "PSSR, kept on this PS5 Pro (/data/ps5-fg-keep-pssr).\nShown only: it cannot be changed here."};
-/* a Pro's Upscaler row (IT_TAAMODE shown as "Upscaler"): PSSR 35% or GAME TAA, changed at the next launch */
-static const char *const MD_UPS_PRO_NEXT_HELP[2] = {
-    "PSSR 35% at the next launch: restart the game to apply.\nGAME TAA runs until then.",
-    "GAME TAA at the next launch: restart the game to apply.\nPSSR 35% runs until then."};
-/* the Render resolution row while a Pro runs PSSR */
+    "PSSR, kept on this PS5 Pro (/data/ps5-fg/switches/keep-pssr).\nShown only: it cannot be changed here."};
+/* a Pro's Upscaler row (IT_TAAMODE shown as "Upscaler"): PSSR 35%, PSSR 50%, GAME TAA or PSSR NATIVE (TEST 5I), changed
+ * at the next launch; [picked][running now] */
+static const char *const MD_UPS_PRO_NEXT_HELP[4][4] = {
+    {nullptr, "PSSR 35% at the next launch: restart the game to apply.\nPSSR 50% runs until then.",
+     "PSSR 35% at the next launch: restart the game to apply.\nGAME TAA runs until then.",
+     "PSSR 35% at the next launch: restart the game to apply.\nPSSR NATIVE runs until then."},
+    {"PSSR 50% at the next launch: restart the game to apply.\nPSSR 35% runs until then.", nullptr,
+     "PSSR 50% at the next launch: restart the game to apply.\nGAME TAA runs until then.",
+     "PSSR 50% at the next launch: restart the game to apply.\nPSSR NATIVE runs until then."},
+    {"GAME TAA at the next launch: restart the game to apply.\nPSSR 35% runs until then.",
+     "GAME TAA at the next launch: restart the game to apply.\nPSSR 50% runs until then.", nullptr,
+     "GAME TAA at the next launch: restart the game to apply.\nPSSR NATIVE runs until then."},
+    {"PSSR NATIVE at the next launch: restart the game to apply.\nPSSR 35% runs until then.",
+     "PSSR NATIVE at the next launch: restart the game to apply.\nPSSR 50% runs until then.",
+     "PSSR NATIVE at the next launch: restart the game to apply.\nGAME TAA runs until then.", nullptr}};
+/* the Render resolution row while a Pro runs PSSR (35 % / 50 %) */
 static const char *const MD_RENDER_PSSR_PRO_HELP =
     "PSSR 35% renders at its own 1344x756. Pick GAME TAA\nabove (next launch) to change the render resolution.";
+static const char *const MD_RENDER_PSSR50_PRO_HELP =
+    "PSSR 50% renders at its own 1920x1080. Pick GAME TAA\nabove (next launch) to change the render resolution.";
+static const char *const MD_RENDER_PSSRNAT_PRO_HELP =
+    "PSSR NATIVE renders at the game’s own size. Pick GAME TAA\nabove (next launch) to change the render resolution.";
 /* OFF picked while a lower render runs and the game's reset did not take the launch render back */
 static const char *const MD_UPS_STUCK_HELP =
     "OFF at the next launch: the render could not go back\nwhile the game runs. Restart the game to apply.";
 static const char *const MD_RENDER_OFF_HELP =
     "Upscaler OFF: the game renders as it launched. Pick\nGAME TAA above to change the render resolution.";
 #define MD_PAGES 5     /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 upscaling */
-#define MD_MAX_ITEMS 8 /* rows on a page, at most */
+#define MD_MAX_ITEMS 9 /* rows on a page, at most (game patches) */
 #define MD_MAX_VALS 16
 struct md_item
 {
@@ -188,7 +220,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"☀", "Color & contrast", 4, {"OFF", "SUBTLE", "VIVID", "CINEMA"},
      "Vibrance & highlight-safe contrast in the RCAS pass.\nApplies at once (SDR + HDR; free when RCAS is on)."},
     {"☰", "Tuning", 0, {}, "The HUD, Anti-Lag, scene changes, character guard, LSFG\nsettings - and saving your own preset."},
-    {"⚙", "Game patches", 0, {}, "Overlay, blur, intro, weather, view, auto-launch and\nyour own XML patches: no PS Patch System needed."},
+    {"⚙", "Game patches", 0, {}, "Overlay, blur, shadows, intro, weather, view, auto-launch\nand your own XML patches: no PS Patch System needed."},
     {"▣", "HUD", 3, {"DETECT", "ALWAYS", "SOFT", "OTHER"}, ""}, /* help: MD_HUD_HELP */
     {"▦", "UI masks", 3, {"ON", "OFF", "SHOW"},
      "ON: the game’s own UI layer keeps all HUD and subtitles\nsharp. OFF: the HUD setting above. SHOW tints it."},
@@ -212,7 +244,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"⚡", "Auto-launch", 2, {"ON", "OFF"},
      "With the auto-launcher ELF. OFF: launches run without\nframe generation until it is started again."},
     {"◈", "Your XML patches", 0, {},
-     "Your own patches in the PS Patch System's XML format,\nfrom /data/ps5-fg-patches/ or its xml_prospero folder."},
+     "Your own patches in the PS Patch System's XML format,\nfrom /data/ps5-fg/patches/ or its xml_prospero folder."},
     {"▦", "Output", 2, {"1440P", "4K"}, ""}, /* help: MD_OUT_HELP */
     {"◷", "Render resolution", 3, {"1440P", "1080P", "720P"}, /* from the launch render down (md_page_set) */
      "Below the output, the game’s TAA upscales: more fps, a\nsofter picture. Applies at once (a short hitch)."},
@@ -220,8 +252,8 @@ static const md_item MD_IT[IT_COUNT] = {
     {"✦", "Upscaler", MD_UPS_PICK, {}, ""}, /* values and help: MD_UPS_NAMES / MD_UPS_HELP (md_page_set) */
     {"⚡", "Anti-Lag", 2, {"OFF", "ON"},
      "Paces controller input just before GPU/frame deadlines\n(-11 to -20 ms latency, no FPS drop). Applies at once."},
-    {"✦", "Upscaler", 2, {"PSSR 35%", "GAME TAA"}, /* a Pro's Upscaler row (md_build_pages) */
-     "PSSR 35%: sharpest; small dots can flicker on foliage\nagainst bright sky. GAME TAA: none, softer. Next launch."},
+    {"✦", "Upscaler", 4, {"PSSR 35%", "PSSR 50%", "GAME TAA", "PSSR NATIVE"}, /* a Pro's Upscaler row (md_build_pages) */
+     "PSSR 35%: fastest. 50%: sharper. NATIVE: the game’s own\nsize, heaviest. GAME TAA: no foliage dots. Next launch."},
     {"↻", "Keep after restart", 2, {"OFF", "ON"},
      "ON: these picks come back each launch (one short hitch\nonce loaded)."},
     {"◈", "Texture detail", 2, {"OFF", "AUTO"},
@@ -230,7 +262,22 @@ static const md_item MD_IT[IT_COUNT] = {
      "Wider third-person view (ZiZc3’s VI-Patch FOV);\nfirst person as shipped. Applies at the next launch."},
     {"☀", "Story Mode Weather Fix", 2, {"OFF", "ON"},
      "The season follows the story chapter, not winter all\ngame (VI-Patch’s fix). Next launch; Dynamic weather off."},
+    {"▤", "Lighter shadows", 3, {"AUTO", "ON", "OFF"},
+     "Simpler shadows & fog: GPU time for frame generation.\nAUTO: on for a base PS5, off on a Pro. Next launch."},
+    {"◷", "Frame timing", 2, {"EARLY", "LATE"},
+     "EARLY: one frame less lag. LATE: a frame of buffer that\nsmooths dips. MOTION and FSR3. Applies at once."},
+    {"▤", "Frame time graph", 2, {"OFF", "ON"},
+     "The time between frames on screen, live, in the stats\noverlay’s place. A spike is a stutter. Applies at once."},
+    {"◈", "Graphics", 2, {"PS5", "PS5 PRO"}, ""}, /* help: MD_PROGFX_HELP (md_page_set) */
 };
+/* the Graphics row (a Pro): [the value], with PSSR / with GAME TAA (V0.10 TEST 5I, owner: "we should also allow pro
+ * graphics when on taa": the TAA patch without the PS5 preset's 22 places, native/one/patches.inc gp_pro_taa_skip) */
+static const char *const MD_PROGFX_HELP[2] = {
+    "The base PS5’s graphics settings with PSSR: the GPU\ntime frame generation needs at 40. Next launch.",
+    "The Pro’s own graphics settings (ray-traced shadows)\nwith PSSR: heavier, may dip below 40. Next launch."};
+static const char *const MD_PROGFX_TAA_HELP[2] = {
+    "The base PS5’s graphics settings with GAME TAA: the\nGPU time frame generation needs at 40. Next launch.",
+    "The Pro’s own graphics settings (ray-traced shadows)\nwith GAME TAA: heavier, may dip below 40. Next launch."};
 /* the Render resolution row's values, the highest first: the row starts at the one the game launched with */
 static const char *const MD_RENDER_VALS[3] = {"1440P", "1080P", "720P"};
 /* the help of the rows whose values differ most: one a value */
@@ -281,8 +328,10 @@ struct md_state
     bool out_off;    /* the Output row greyed: Upscaler OFF, or no live output */
     bool ups_stuck;  /* Upscaler OFF picked, but the hook stays in until the next launch (upscale_live.inc) */
     bool ups_greyed; /* the Upscaler row can change nothing (no live upscaler, or another launch render) */
-    bool pro;        /* a PS5 Pro: its Upscaler row is PSSR 35% / GAME TAA (next launch) while one of them runs */
+    bool pro;        /* a PS5 Pro: its Upscaler row is PSSR 35% / 50% / GAME TAA (next launch) while one of them runs */
     bool pro_taa;    /* this launch runs the Pro's TAA mode: live control of the game's TAA is on by itself */
+    bool pro_p50;    /* this launch runs PSSR at 50 % (/data/ps5-fg/switches/patch-pssr-50 at the module's start) */
+    bool pro_pnat;   /* this launch runs PSSR at the game's own size (/data/ps5-fg/switches/patch-pssr-35-off; TEST 5I) */
     /* when set (menu.inc, with what runs now): the Upscaler and Render rows' help, the greyed Output row's help */
     const char *ups_help = nullptr, *render_help = nullptr, *out_off_help = nullptr;
 };
@@ -331,7 +380,10 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
             for (int j = 0; j < MD_MAX_VALS; j++)
                 it.vals[j] = j < it.nvals ? MD_RENDER_VALS[top + j] : nullptr;
             if (s.render_off)
-                it.greyed = true, it.help = s.pro && s.v[IT_UPSCALER] == UPS_PSSR ? MD_RENDER_PSSR_PRO_HELP : MD_RENDER_OFF_HELP;
+                it.greyed = true, it.help = s.pro && s.v[IT_UPSCALER] == UPS_PSSR
+                                                ? (s.pro_p50 ? MD_RENDER_PSSR50_PRO_HELP
+                                                   : s.pro_pnat ? MD_RENDER_PSSRNAT_PRO_HELP : MD_RENDER_PSSR_PRO_HELP)
+                                                : MD_RENDER_OFF_HELP;
             else if (s.render_help)
                 it.help = s.render_help;
         }
@@ -349,12 +401,14 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
         }
         else if (id == IT_TAAMODE) /* a Pro's Upscaler row: what runs now, or what the next launch runs */
         {
-            const int now = s.pro_taa ? 1 : 0, pick = v == 1 ? 1 : 0;
+            const int now = s.pro_taa ? 2 : s.pro_p50 ? 1 : s.pro_pnat ? 3 : 0, pick = v >= 0 && v <= 3 ? v : 0;
             if (pick != now)
-                it.help = MD_UPS_PRO_NEXT_HELP[pick];
-            else if (pick == 1 && s.ups_help)
+                it.help = MD_UPS_PRO_NEXT_HELP[pick][now];
+            else if (pick == 2 && s.ups_help)
                 it.help = s.ups_help; /* GAME TAA: the sizes it runs at now */
         }
+        else if (id == IT_PROGFX) /* a Pro's Graphics row: with the upscaler picked for the next launch */
+            it.help = (s.v[IT_TAAMODE] == 2 ? MD_PROGFX_TAA_HELP : MD_PROGFX_HELP)[v == 1 ? 1 : 0];
         g_md_rows[page][i] = it;
         g_md_rowid[page][i] = id;
     }
@@ -367,9 +421,9 @@ static void md_build_pages(const md_state &s)
     static const int MAIN[] = {IT_PRESET, IT_MODE, IT_GEN, IT_RCAS, IT_COLOR, IT_TUNING, IT_UPSCALE, IT_PATCHES};
     /* no Launch resolution row (2026-12-04): the game launches at its own size and RENDER RESOLUTION (Upscaling)
      * picks the render live - live changes only go down from the launch size, so a lower launch only took sizes
-     * away. /data/ps5-fg-profile-balanced / -fast / -perf set by hand still work (patches.inc); the menu clears them
+     * away. /data/ps5-fg/switches/profile-balanced / -fast / -perf set by hand still work (patches.inc); the menu clears them
      * when it writes the settings. */
-    static const int PATCHES[] = {IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_WEATHER, IT_WSTORY, IT_FOV, IT_AUTO, IT_XML};
+    static const int PATCHES[] = {IT_OVERLAY, IT_BLUR, IT_LIGHTGFX, IT_SKIPINTRO, IT_WEATHER, IT_WSTORY, IT_FOV, IT_AUTO, IT_XML};
     const int npatches = (int)(sizeof(PATCHES) / sizeof(PATCHES[0]));
     const int gen = s.v[IT_GEN];
     int tuning[MD_MAX_ITEMS], n = 0;
@@ -383,7 +437,13 @@ static void md_build_pages(const md_state &s)
         tuning[n++] = IT_FLOW;
     if (gen == GEN_LSFG && s.hdr)
         tuning[n++] = IT_LSFGHDR;
+    if (gen != GEN_LSFG) /* LSFG always runs a frame later */
+        tuning[n++] = IT_TIMING;
     tuning[n++] = IT_ANTILAG;
+    /* the frame time graph: on every page but LSFG in HDR (experimental), whose eight rows fill it - the switch still
+     * works there (/data/ps5-fg/switches/graph). Eight rows at most here, as before the Game patches page took nine */
+    if (n < 7)
+        tuning[n++] = IT_GRAPH;
     tuning[n++] = IT_SAVE;
     md_page_set(0, MAIN, (int)(sizeof(MAIN) / sizeof(MAIN[0])), s);
     md_page_set(1, tuning, n, s);
@@ -394,7 +454,10 @@ static void md_build_pages(const md_state &s)
      * (IT_TAAMODE); otherwise the main's OFF / GAME TAA, live. Every row is shown; one that cannot change now is
      * greyed with the reason (md_page_set) */
     int up[6], m = 0;
-    up[m++] = s.pro && (s.pro_taa || s.v[IT_UPSCALER] == UPS_PSSR) ? IT_TAAMODE : IT_UPSCALER;
+    const bool pro_row = s.pro && (s.pro_taa || s.v[IT_UPSCALER] == UPS_PSSR);
+    up[m++] = pro_row ? IT_TAAMODE : IT_UPSCALER;
+    if (pro_row) /* the Pro's graphics preset: PS5 (the default) or PS5 PRO, next launch (with GAME TAA too, TEST 5I) */
+        up[m++] = IT_PROGFX;
     up[m++] = IT_OUTPUT;
     if (s.render_top >= 0)
         up[m++] = IT_RENDER, up[m++] = IT_LODBIAS; /* #195: texture detail, with the live render only */
@@ -418,7 +481,16 @@ struct md_view
     int vals[MD_MAX_ITEMS]; /* the page's values, a row each */
     int real_fps, gen_fps;  /* < 0: still measuring */
     bool hdr;
+    int theme = 0; /* the style (MD_THEME_NAMES): 0 the classic one (md_render_classic), the rest menu_themes.h */
 };
+/* the menu's styles, in the order Triangle steps through them (Square: back). The pick is kept as
+ * /data/ps5-fg/switches/menu-style-<slug> (none: MD_THEME_DEFAULT; menu.inc) */
+#define MD_THEMES 11
+#define MD_THEME_DEFAULT 1 /* REFINED: a new install's style (owner, 2026-12-06) */
+static const char *const MD_THEME_NAMES[MD_THEMES] = {"CLASSIC", "REFINED", "TILES",    "NEON MAX", "SUNSET", "CYBER",
+                                                      "CLEAN",   "LUXE",    "TERMINAL", "AURORA",   "RACING"};
+static const char *const MD_THEME_SLUGS[MD_THEMES] = {"classic", "refined", "tiles",    "neon-max", "sunset", "cyber",
+                                                      "clean",   "luxe",    "terminal", "aurora",   "racing"};
 static inline const md_item *md_page_items(int page, int *count)
 {
     if (page == 3)
@@ -595,10 +667,16 @@ static const char *md_caps(const char *s, char *out, size_t cap)
 enum
 {
     MD_PLAIN,
-    MD_TITLE_GRAD /* white -> pink downwards (the title) */
+    MD_TITLE_GRAD, /* white -> pink downwards (the title) */
+    MD_HGRAD,      /* g_md_hk0 -> g_md_hk1 from x g_md_hx0 to g_md_hx1 (menu_themes.h) */
+    MD_VGRAD       /* g_md_vk0 -> g_md_vk1 from y g_md_vy0 to g_md_vy1 (menu_themes.h) */
 };
 static float g_md_text_a = 1.f; /* text opacity (md_stext's shadow) */
-static void md_glyph_blit(uint16_t *cv, const mf_glyph *g, int ox, int oy, md_rgb k, int style)
+static float g_md_hx0 = 0.f, g_md_hx1 = 1.f, g_md_vy0 = 0.f, g_md_vy1 = 1.f;
+static md_rgb g_md_hk0 = {255, 255, 255}, g_md_hk1 = {255, 255, 255}, g_md_vk0 = {255, 255, 255},
+              g_md_vk1 = {255, 255, 255};
+static float g_md_skew = 0.f; /* slanted text (menu_themes.h): px to the right a px above the baseline; 0 upright */
+static void md_glyph_blit(uint16_t *cv, const mf_glyph *g, int ox, int oy, md_rgb k, int style, float base)
 {
     for (int j = 0; j < g->h; j++)
     {
@@ -608,15 +686,36 @@ static void md_glyph_blit(uint16_t *cv, const mf_glyph *g, int ox, int oy, md_rg
         md_rgb kk = k;
         if (style == MD_TITLE_GRAD)
             kk = md_mix(MD_WHITE, md_rgb{255, 170, 235}, md_clip01(((float)y + 0.5f - (MD_INSET + 50)) / 80.f));
-        for (int i = 0; i < g->w; i++)
+        else if (style == MD_VGRAD)
+            kk = md_mix(g_md_vk0, g_md_vk1, md_clip01(((float)y + 0.5f - g_md_vy0) / (g_md_vy1 - g_md_vy0)));
+        /* slanted: the row moved right by a whole px and a fraction; each px gets its own coverage less the fraction
+         * plus the fraction of the one before it (added, then drawn once: no lighter seams inside the strokes) */
+        const float sh = g_md_skew != 0.f ? g_md_skew * (base - ((float)y + 0.5f)) : 0.f;
+        const int si = (int)(sh + 64.f) - 64;
+        const float sf = sh - (float)si;
+        float carry = 0.f;
+        md_rgb ck = kk;
+        for (int i = 0; i <= g->w; i++)
         {
-            const int x = ox + g->xoff + i;
-            if (x < 0 || x >= g_md_cw)
-                continue;
-            const uint32_t n = (uint32_t)(j * g->w + i);
-            const uint32_t v = (g_mf_bits[g->off + (n >> 1)] >> ((n & 1u) * 4u)) & 15u;
-            if (v)
-                md_over(md_px(cv, x, y), kk, (float)v * (g_md_text_a / 15.f));
+            const int x = ox + g->xoff + i + si;
+            float a = 0.f;
+            md_rgb kc = ck;
+            if (i < g->w)
+            {
+                const uint32_t n = (uint32_t)(j * g->w + i);
+                const uint32_t v = (g_mf_bits[g->off + (n >> 1)] >> ((n & 1u) * 4u)) & 15u;
+                if (v)
+                {
+                    a = (float)v * (g_md_text_a / 15.f);
+                    kc = style == MD_HGRAD ? md_mix(g_md_hk0, g_md_hk1,
+                                                    md_clip01(((float)x + 0.5f - g_md_hx0) / (g_md_hx1 - g_md_hx0)))
+                                           : kk;
+                }
+            }
+            const float o = a * (1.f - sf) + carry;
+            carry = a * sf, ck = kc;
+            if (o > 0.f && x >= 0 && x < g_md_cw)
+                md_over(md_px(cv, x, y), kc, o);
         }
     }
 }
@@ -624,13 +723,14 @@ static void md_glyph_blit(uint16_t *cv, const mf_glyph *g, int ox, int oy, md_rg
 static float md_text(uint16_t *cv, int font, float x, float y, const char *s, md_rgb k, float sp, int style = MD_PLAIN)
 {
     float pen = x;
+    const float base = y + (float)g_mf_fonts[font].px * 0.76f; /* about the baseline: where slanted text stays put */
     while (*s && *s != '\n')
     {
         const mf_glyph *g = md_glyph(font, md_utf8(s));
         if (!g)
             continue;
         if (g->w)
-            md_glyph_blit(cv, g, (int)(pen + 0.5f), (int)(y + 0.5f), k, style);
+            md_glyph_blit(cv, g, (int)(pen + 0.5f), (int)(y + 0.5f), k, style, base);
         pen += g->adv + sp;
     }
     return pen;
@@ -664,8 +764,10 @@ static void md_dot(uint16_t *cv, float cx, float cy, md_rgb k, float r)
             md_over(md_px(cv, x, y), k, md_clip01(r + 0.5f - md_sqrt(dx * dx + dy * dy)));
         }
 }
-/* a horizontal hairline at y (anti-aliased over w px), between x0 and x1 (exclusive, pixel centres) */
-static void md_hline(uint16_t *cv, float yl, float w, float xa, float xb, md_rgb k, float amul, bool grad)
+/* a horizontal hairline at y (anti-aliased over w px), between x0 and x1 (exclusive, pixel centres); fade: its ends
+ * fade in and out over that many px */
+static void md_hline(uint16_t *cv, float yl, float w, float xa, float xb, md_rgb k, float amul, bool grad,
+                     float fade = 0.f)
 {
     int x0 = (int)xa, y0 = (int)(yl - w - 1), x1 = (int)xb + 1, y1 = (int)(yl + w + 2);
     md_box(x0, y0, x1, y1);
@@ -677,8 +779,10 @@ static void md_hline(uint16_t *cv, float yl, float w, float xa, float xb, md_rgb
         for (int x = x0; x < x1; x++)
         {
             const float px = (float)x + 0.5f;
-            if (px > xa && px < xb)
-                md_over(md_px(cv, x, y), grad ? md_grad(px, (float)y + 0.5f) : k, a);
+            if (!(px > xa && px < xb))
+                continue;
+            const float f = fade > 0.f ? md_clip01(md_min(px - xa, xb - px) / fade) : 1.f;
+            md_over(md_px(cv, x, y), grad ? md_grad(px, (float)y + 0.5f) : k, a * f * (2.f - f));
         }
     }
 }
@@ -703,8 +807,43 @@ static void md_capsule(uint16_t *cv, float cx, float cy, float hw, float hh, flo
         }
 }
 
+/* an outlined triangle pointing up (the Triangle button), r: from its centre to a corner */
+static void md_tri_ring(uint16_t *cv, float cx, float cy, float r, float th, md_rgb k, float amul)
+{
+    int x0 = (int)(cx - r - th - 2), y0 = (int)(cy - r - th - 2), x1 = (int)(cx + r + th + 3), y1 = (int)(cy + r + th + 3);
+    md_box(x0, y0, x1, y1);
+    const float k3 = 1.7320508f, s = r * 0.8660254f; /* s: half a side */
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++)
+        {
+            /* an equilateral triangle's distance (y up, its centre at 0) */
+            float px = md_abs((float)x + 0.5f - cx) - s, py = (cy - ((float)y + 0.5f)) + s / k3;
+            if (px + k3 * py > 0.f)
+            {
+                const float nx = (px - k3 * py) * 0.5f, ny = (-k3 * px - py) * 0.5f;
+                px = nx, py = ny;
+            }
+            px -= px < -2.f * s ? -2.f * s : px > 0.f ? 0.f : px;
+            const float d = md_sqrt(px * px + py * py) * (py < 0.f ? 1.f : -1.f);
+            md_over(md_px(cv, x, y), k, md_clip01(th * 0.5f + 0.5f - md_abs(d)) * amul);
+        }
+}
+/* what Triangle does: the style's name after the button, right-aligned at xr (a capsule around it when cap_a > 0);
+ * returns its left edge */
+static float md_style_hint(uint16_t *cv, const md_view &v, float xr, float yf, md_rgb tri, md_rgb text, md_rgb cap,
+                           float cap_a)
+{
+    const char *name = MD_THEME_NAMES[v.theme >= 0 && v.theme < MD_THEMES ? v.theme : 0];
+    const float tw = md_text_w(MF_FOOT, name, 3.f), w = tw + 62.f, x0 = xr - w, cy = yf + 14.f;
+    if (cap_a > 0.f)
+        md_capsule(cv, x0 + w / 2.f, cy, w / 2.f, 22.f, 22.f, cap, 0.f, 1.f, 0.f, cap_a, 0.8f);
+    md_tri_ring(cv, x0 + 26.f, cy + 1.5f, 11.f, 2.6f, tri, 1.f);
+    md_text(cv, MF_FOOT, x0 + 46.f, yf, name, text, 3.f);
+    return x0;
+}
+
 /* ---- the menu ---- */
-static void md_render(uint16_t *cv, const md_view &v)
+static void md_render_classic(uint16_t *cv, const md_view &v)
 {
     /* the panel, in one pass from transparent: outer glow, translucent body, top sheen, gradient border */
     g_md_cw = MD_W, g_md_ch = MD_H;
@@ -759,13 +898,13 @@ static void md_render(uint16_t *cv, const md_view &v)
 
     /* header: title, subtitle, sparkle */
     const float L = MD_L;
-    md_text(cv, MF_TITLE, L, MD_INSET + 34, "FRAME GEN", MD_WHITE, 3.f, MD_TITLE_GRAD);
+    md_text(cv, MF_TITLE, L, MD_INSET + 34, "PS5-MVFG", MD_WHITE, 3.f, MD_TITLE_GRAD);
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
             v.page == 4   ? "UPSCALING"
             : v.page == 3 ? "YOUR XML PATCHES"
             : v.page == 2 ? "GAME PATCHES"
             : v.page == 1 ? "TUNING"
-                          : "PS5-MVFG  ·  " MD_VERSION,
+                          : "FRAME GEN  ·  " MD_VERSION,
             MD_MAG, 7.f);
     const int sx = MD_W - MD_INSET - 150, sy = MD_INSET + 26;
     md_image(cv, g_mf_glow, sx, sy, MD_MAG, 0.9f);
@@ -792,12 +931,12 @@ static void md_render(uint16_t *cv, const md_view &v)
     }
     md_hline(cv, MD_INSET + 252, 1.2f, L - 10, MD_W - L + 10, MD_WHITE, 0.7f, true);
 
-    /* the rows (eight fit at 80 px a row, seven at 90, six at the mock-up's 98) */
+    /* the rows (nine fit at 71 px a row, eight at 80, seven at 90, six at the mock-up's 98) */
     int count = 0;
     const md_item *items = md_page_items(v.page, &count);
     if (count > MD_MAX_ITEMS)
         count = MD_MAX_ITEMS;
-    const float row_h = count > 7 ? 80.f : count > 6 ? 90.f : (float)MD_ROW_H;
+    const float row_h = count > 8 ? 71.f : count > 7 ? 80.f : count > 6 ? 90.f : (float)MD_ROW_H;
     for (int i = 0; i < count; i++)
     {
         const md_item &it = items[i];
@@ -886,6 +1025,44 @@ static void md_render(uint16_t *cv, const md_view &v)
     const float hw_ = md_text_w(MF_FOOT, hint, 2.f) + 36.f;
     md_capsule(cv, MD_W - L - hw_ / 2.f + 6.f, yf + 14.f, hw_ / 2.f, 22.f, 22.f, FOOT, 0.f, 1.f, 0.f, 0.8f, 0.8f);
     md_text(cv, MF_FOOT, MD_W - L - hw_ + 24.f, yf, hint, md_rgb{160, 168, 196}, 2.f);
+    md_style_hint(cv, v, MD_W - L - hw_ + 6.f - 14.f, yf, md_rgb{90, 226, 190}, md_rgb{160, 168, 196}, FOOT, 0.8f);
+}
+
+#include "menu_themes.h"
+/* the menu in the style picked (v.theme) */
+static void md_render(uint16_t *cv, const md_view &v)
+{
+    switch (v.theme)
+    {
+    case 1:
+    case 2:
+    case 3:
+        md_render_glass(cv, v, v.theme - 1); /* REFINED, TILES, NEON MAX */
+        break;
+    case 4:
+        md_render_sunset(cv, v);
+        break;
+    case 5:
+        md_render_cyber(cv, v);
+        break;
+    case 6:
+        md_render_clean(cv, v);
+        break;
+    case 7:
+        md_render_luxe(cv, v);
+        break;
+    case 8:
+        md_render_terminal(cv, v);
+        break;
+    case 9:
+        md_render_aurora(cv, v);
+        break;
+    case 10:
+        md_render_racing(cv, v);
+        break;
+    default:
+        md_render_classic(cv, v);
+    }
 }
 
 /* ---- the stats overlay (top left): small text only - real and total fps, CPU temperature and use, GPU temperature
@@ -907,11 +1084,19 @@ struct md_stats_view
     int gpu_mhz;             /* GPU clock; < 0: not available */
     int fan_pct;             /* fan duty; < 0: not available */
     int power_w;             /* APU (SoC) power, watts; < 0: not available */
+    int lag_ms = -1;         /* a real frame done on the GPU -> its flip into VideoOut, the last second's average */
+    int shown_ms = -1;       /* ... -> it shown (VideoOut's flip status); < 0: not known */
     /* the status banner (2026-12-03): one or two lines above the readings, in capitals (MF_STAT has no small
      * letters) - "FRAME GEN STARTING", "APPLYING RESOLUTION"... nullptr: none. rows: the readings are drawn too. */
     const char *note1 = nullptr, *note2 = nullptr;
     bool rows = true;
     bool right = false; /* the banner's lines against the picture's right edge (the banner alone, top right) */
+    /* the frame time graph (2026-12-05, Tuning > Frame time graph): when set, the fps row, then the graph and its
+     * MAX / SPIKES row in place of the readings. ft: the time between two frames on screen (VideoOut's flip status),
+     * in 10 us units, oldest first; slot_ms: the output's refresh interval (the grid lines) */
+    const uint16_t *ft = nullptr;
+    int ft_n = 0;
+    float slot_ms = 1000.f / 120.f;
 };
 /* white, amber when warm, red when hot */
 static md_rgb md_level_col(int v, int warn, int hot)
@@ -932,6 +1117,77 @@ static float md_stext(uint16_t *cv, float x, float y, const char *s, md_rgb k)
     md_text(cv, MF_STAT, x + 2.f, y + 2.f, s, md_rgb{0, 0, 0}, 1.f);
     g_md_text_a = 1.f;
     return md_text(cv, MF_STAT, x, y, s, k, 1.f);
+}
+/* the frame time graph: a bar a frame on screen, newest on the right, 4 refresh slots tall (33 ms at 120 Hz; longer
+ * ones reach the top), grid lines a slot apart. A bar's colour against the window's usual interval (its most common
+ * 0.5 ms bin): cyan up to 1.25x, amber up to 1.75x, red over (a frame held a vblank more at 120 Hz: 16.7 vs 8.3 ms).
+ * Below it the window's longest interval and its SPIKES: intervals over 1.5x the usual one. */
+#define MS_GRAPH_MAX 336 /* bars: the picture's width less its margins (2.8 s at 120 Hz) */
+static void md_ft_graph(uint16_t *cv, const md_stats_view &v, float x0, float y, float line)
+{
+    const md_rgb LABEL = {176, 182, 204}, VAL = {242, 244, 250}, CYAN = {110, 220, 255}, AMBER = {255, 196, 96},
+                 RED = {255, 92, 110};
+    const int gx0 = (int)x0, gx1 = gx0 + MS_GRAPH_MAX, gy0 = (int)y, gy1 = MS_H - (int)line - 6;
+    const float slot = v.slot_ms > 2.f && v.slot_ms < 50.f ? v.slot_ms : 1000.f / 120.f;
+    const float px_ms = (float)(gy1 - gy0) / (4.f * slot);
+    for (int yy = gy0; yy < gy1; yy++) /* a dark backing: readable over bright scenes */
+        for (int xx = gx0; xx < gx1; xx++)
+            md_over(md_px(cv, xx, yy), md_rgb{0, 0, 0}, 0.5f);
+    for (int k = 1; k < 4; k++) /* a line a refresh slot: 8.3 / 16.7 / 25 ms at 120 Hz */
+    {
+        const int gy = gy1 - (int)((float)k * slot * px_ms + 0.5f);
+        for (int xx = gx0; xx < gx1; xx++)
+            md_over(md_px(cv, xx, gy), md_rgb{255, 255, 255}, k == 1 ? 0.30f : 0.16f);
+    }
+    const int n = v.ft && v.ft_n > 0 ? (v.ft_n < MS_GRAPH_MAX ? v.ft_n : MS_GRAPH_MAX) : 0;
+    const uint16_t *ft = n ? v.ft + (v.ft_n - n) : nullptr;
+    uint16_t hist[81] = {};
+    int maxv = 0;
+    for (int i = 0; i < n; i++)
+    {
+        const int b = ft[i] / 50; /* 0.5 ms bins (10 us units) */
+        hist[b < 80 ? b : 80]++;
+        maxv = ft[i] > maxv ? ft[i] : maxv;
+    }
+    int mode = 0;
+    for (int b = 1; b < 80; b++)
+        mode = hist[b] > hist[mode] ? b : mode;
+    const float usual = n ? ((float)mode + 0.5f) * 0.5f : slot;
+    /* two passes: the usual bars (a faint fill under a bright 2 px top - the line to follow), then the slow ones over
+     * them, solid and 3 px wide (a 1 px bar is a hair on a 4K screen) */
+    int spikes = 0;
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < n; i++)
+        {
+            const float ms = (float)ft[i] / 100.f;
+            const bool slow = ms > usual * 1.25f;
+            if (slow != (pass == 1))
+                continue;
+            const md_rgb k = !slow ? CYAN : ms <= usual * 1.75f ? AMBER : RED;
+            spikes += pass == 1 && ms > usual * 1.5f;
+            int h = (int)(ms * px_ms + 0.5f);
+            h = h < 2 ? 2 : h > gy1 - gy0 ? gy1 - gy0 : h;
+            const int xc = gx1 - n + i;
+            for (int xx = slow ? xc - 1 : xc; xx <= (slow ? xc + 1 : xc); xx++)
+            {
+                if (xx < gx0 || xx >= gx1)
+                    continue;
+                for (int yy = gy1 - h; yy < gy1; yy++)
+                    md_over(md_px(cv, xx, yy), k, slow ? 0.95f : yy < gy1 - h + 2 ? 1.f : 0.22f);
+            }
+        }
+    /* MAX 17 MS   SPIKES 3 (whole ms: 8 / 17 / 25 / 33 at 120 Hz) */
+    char s[32];
+    const float ty = (float)MS_H - line;
+    float x = md_stext(cv, x0, ty, "MAX", LABEL) + 9.f;
+    if (n)
+        snprintf(s, sizeof(s), "%d MS", (maxv + 50) / 100);
+    else
+        snprintf(s, sizeof(s), "--");
+    x = md_stext(cv, x, ty, s, n && (float)maxv / 100.f > usual * 1.5f ? RED : n ? VAL : LABEL) + 24.f;
+    x = md_stext(cv, x, ty, "SPIKES", LABEL) + 9.f;
+    md_num(s, sizeof(s), n ? spikes : -1, "");
+    md_stext(cv, x, ty, s, spikes ? RED : n ? VAL : LABEL);
 }
 static void md_render_stats(uint16_t *cv, const md_stats_view &v)
 {
@@ -963,6 +1219,11 @@ static void md_render_stats(uint16_t *cv, const md_stats_view &v)
     md_num(s, sizeof(s), v.total_fps, "");
     x = md_stext(cv, x, y, s, VAL) + gap;
     md_stext(cv, x, y, "TOTAL", LABEL);
+    if (v.ft) /* the frame time graph in place of the readings */
+    {
+        md_ft_graph(cv, v, x0, y + line + 4.f, line);
+        return;
+    }
     /* the rows in three columns: label, temperature / duty, use / clock */
     const float c1 = x0 + 80.f, c2 = c1 + 96.f;
     /* CPU 63°C 47% */
@@ -990,6 +1251,23 @@ static void md_render_stats(uint16_t *cv, const md_stats_view &v)
     md_stext(cv, x0, y, "APU", LABEL);
     md_num(s, sizeof(s), v.power_w, " W");
     md_stext(cv, c1, y, s, v.power_w < 0 ? LABEL : VAL);
+    /* LAG 8 MS / DISP 20 MS: our part of the delay - a real frame done -> its flip queued, and -> it on screen. Two
+     * rows: on one, a two-digit LAG ran into DISP ("LAG 21 MSDISP --", owner's screenshot, V0.10 TEST 3) and DISP's
+     * value would not fit the overlay's width after it */
+    y += line;
+    if (y + line <= (float)MS_H)
+    {
+        md_stext(cv, x0, y, "LAG", LABEL);
+        md_num(s, sizeof(s), v.lag_ms, " MS");
+        md_stext(cv, c1, y, s, v.lag_ms < 0 ? LABEL : VAL);
+    }
+    y += line;
+    if (y + line <= (float)MS_H)
+    {
+        md_stext(cv, x0, y, "DISP", LABEL);
+        md_num(s, sizeof(s), v.shown_ms, " MS");
+        md_stext(cv, c1, y, s, v.shown_ms < 0 ? LABEL : VAL);
+    }
 }
 
 /* ---- the display layout ---- */
@@ -1148,10 +1426,11 @@ __attribute__((target("avx2"))) static void md_copy_tile(uint8_t *dst, const uin
 }
 /* a whole frame (bytes: whole tiles, 30 to a row) into a display buffer, each layer blended into its tiles on the way
  * (layers do not overlap) */
-static void md_copy_frame(void *dst, const void *src, size_t bytes, const md_layer *ly, int nly)
+/* tiles [t0, t1) of md_copy_frame (the copy pool's parts); the tail past the last whole tile with the last part */
+static void md_copy_tiles(void *dst, const void *src, size_t bytes, const md_layer *ly, int nly, size_t t0, size_t t1)
 {
     const size_t tiles = bytes / 65536u;
-    for (size_t t = 0; t < tiles; t++)
+    for (size_t t = t0; t < t1; t++)
     {
         uint8_t *d = (uint8_t *)dst + t * 65536u;
         const uint8_t *s = (const uint8_t *)src + t * 65536u;
@@ -1172,7 +1451,11 @@ static void md_copy_frame(void *dst, const void *src, size_t bytes, const md_lay
         else
             md_copy_tile(d, s);
     }
-    if (tiles * 65536u < bytes)
+    if (t1 >= tiles && tiles * 65536u < bytes)
         memcpy((uint8_t *)dst + tiles * 65536u, (const uint8_t *)src + tiles * 65536u, bytes - tiles * 65536u);
     _mm_sfence();
+}
+static void md_copy_frame(void *dst, const void *src, size_t bytes, const md_layer *ly, int nly)
+{
+    md_copy_tiles(dst, src, bytes, ly, nly, 0, bytes / 65536u);
 }

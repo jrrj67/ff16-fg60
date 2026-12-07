@@ -27,6 +27,9 @@ pssr_off = [(0x09367550, "ff250a", "31c0c3")]
 # place of the 4K special case -> 1344x756 at 4K (from the "Native 60 / PSSR %" presets by NBT, Criminal, HSgod, ZiZc3,
 # EizoVoid, leomars32012-cyber; _exports/pssr-scale-notes.md)
 pssr_35 = [(0x066e6bc5, "4181f870080000751a81f9", "b83333b33ec5f96ec0eb37")]
+# the same site at 50 % (owner, 2026-12-05: a lighter step than the game's own size for the city and driving, sharper
+# than 35 %): mov eax, 0.5f -> 1920x1080 at 4K. #164 ran 35, 42, 50 and 58 % (25 % crashed). One scale at a time.
+pssr_50 = [(0x066e6bc5, "4181f870080000751a81f9", "b80000003fc5f96ec0eb37")]
 # PSSR at a reduced input size (bsk, 2026-12-03, PS5 Pro 11.60). The game's PSSR upscaler makes its own sub-pixel
 # jitter (Halton 2,3; vtable slot 10, eboot 0x62e69d0) and wraps the frame counter after 32 frames in two places
 # ("and ecx,0x1f" at 0x62e6a16 where the sequence is computed, "and eax,0x1f" at 0x62e72fb where the counter is
@@ -194,6 +197,14 @@ weather_fix = [(0x057bb0f0, "554157", "31c0c3"),
 # knows it as the VI-Patch Weather fix). The menu keeps it and Dynamic weather apart: they pull the weather two ways.
 weather_story = [(0x0936a400, "00" * 506, "803d49c9820400752e833d58c98204ff7525833d33c98204007d1c8b0d97a23e0385c974124c8b0594a23e034d85c07406448d51ffeb0c833dc27f060200e9e91a5bf8bf295b1798be09f4516cba0c4ef3b0e87f0100007564bf5c3ab047be55d9f691baeaee02e4e869010000754ebf7e16c135bec9db4f6aba8a6d9d6fe8530100007538bfebf2f763bec9db4f6abac6fb1c01e83d0100007522bfbb2d6101be2a28ac3ebae3174cd7e827010000750cc60548da850500e97affffff3a153dda8505750e66833d35da8505000f8464ffffff534154415589f34189d44c8d2d1cda8505e8ab0000007246453a6500754a6641ff4d024439e27436413b5504753089d03de3174cd7741c3dc6fb1c0174153d8a6d9d6f740e3deaee02e474073d0c4ef3b0750b6641c16d0202e840000000415d415c5be9fcfeffff418955044439e27411e828000000e84600000072104439e2750b410fb6c40d00005802eb0b418045012073ca410fb6c441894500ebc0488d3d98c97405e8d36a09f789df4489e6e8490745fc488d3d82c97405e86d6a09f7c38b052ecb82040fb70d1fcb820439c8732f488b0d0ccb82044885c97423488d0440488d0cc18b050dcb82040fb7511039d0730d488b4908488d04808b14c1f8c3f9c34189fb4521d3438d045b418b048085c0740c39f8740b41ffc34521d3ebe831c0c385c0c3"),
                  (0x0191bf25, "833dd464ab0900", "e9d6e4a407cccc")]
+# lighter shadows and volumetrics: GPU time back for frame generation on a base PS5. The three reads of the graphics
+# settings that pick the shadow map's tier (an index 0..3 into a table of sizes) and the volumetrics' raymarch and light
+# tiers, each copied to a global the renderer uses: "mov eax, [rbx+...]" becomes "mov eax, 1" (shadow map tier 1) and
+# "xor eax, eax" (volumetrics tier 0). Sites and values from LPZ Framegen (Lilpez, GPL-3.0; its GFX_FIX, on by default
+# there for frame generation's headroom), by way of Roospi22's #170; no code from it is included.
+light_gfx = [(0x04374417, "8b83640c0000", "b80100000090"),   # shadow map tier -> 1
+             (0x043741b9, "8b83a80d0000", "31c090909090"),   # volumetrics raymarch tier -> 0
+             (0x043741c5, "8b83a40d0000", "31c090909090")]   # volumetrics light tier -> 0
 variants = [
   ("60 FPS", "Criminal's original. Requires 120 HZ screen and 120 HZ forced on in settings menu of PS Patch System.", "Criminal", fps),
   ("Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)", "Untested. Flip rate 0 instead of 1: caps at the screen refresh. 60 Hz screen = 60 without forcing 120 Hz; 120 HZ forced = no cap below 120, use with VRR (Apply to Unsupported Games). Enable only one the game patch.", "Criminal + flip-rate edit", fps + flip(0)),
@@ -203,6 +214,7 @@ variants = [
   ("Motion blur off (cleaner generated frames)", "Turns the game's motion blur off at both places it is read: the blur smears what frame generation interpolates (fewer smeared edges around the player and cars). Sites from leomars32012-cyber's FPS unlocker, as used by LPZ Framegen (Lilpez). Can be combined with the other patches.", "leomars32012-cyber / LPZ Framegen", motion_blur_off),
   ("Locked 40 FPS (120 Hz)", "Untested. Flip rate 2 with 120 HZ forced: every 3rd vblank = even 40 fps. Enable only one the game patch.", "Criminal + flip-rate edit", fps + flip(2)),
   ("PSSR scale 35 % (1344x756 at 4K)", "PS5 Pro with PSSR: PSSR renders 1344x756 and upscales to 4K. Needs a frame generation build made for that size.", "NBT, Criminal, HSgod, ZiZc3, EizoVoid, leomars32012-cyber", pssr_35),
+  ("PSSR scale 50 % (1920x1080 at 4K)", "PS5 Pro with PSSR: PSSR renders 1920x1080 and upscales to 4K - sharper than 35 %, lighter than the game's own size. Enable only one PSSR scale entry (the same place).", "NBT, Criminal, HSgod, ZiZc3, EizoVoid, leomars32012-cyber (the 35 % entry at 0.5)", pssr_50),
   ("PSSR jitter 128 phases (for PSSR 35 %)", "PS5 Pro with PSSR at 35 %: the upscaler's sub-pixel jitter repeats after 128 frames instead of 32, as the larger upscale needs. Fewer flickering dots where bright sky shows through foliage.", "bsk193", pssr_jitter),
   ("PSSR texture bias for 35 %", "PS5 Pro with PSSR at 35 %: the texture LOD bias loses its extra -1 (-1.51 instead of -2.51), about what the game uses at its own PSSR size. Less sparkle on foliage; distant textures slightly softer.", "bsk193", pssr_lodbias),
   ("PS5 preset on PS5 Pro with PSSR", "The game uses the base PS5's graphics configuration on a Pro, PSSR kept: more frames a second.", "Criminal, Raul (VI-Patch)", ps5_preset),
@@ -216,7 +228,17 @@ variants = [
   ("Field of view 120 %", "Third person: the view 20 % wider (tan of half the angle x 1.2), proportions kept, cutscenes included; first person and other aspect ratios stay as shipped. Enable only one Field of view entry. ZiZc3's VI-Patch view cave, widen rule from Kemerd's Broadside-RT (GPL-3.0).", "ZiZc3, Kemerd", fov(120)),
   ("Field of view 130 %", "Third person: the view 30 % wider (tan of half the angle x 1.3), proportions kept, cutscenes included; first person and other aspect ratios stay as shipped. Enable only one Field of view entry. ZiZc3's VI-Patch view cave, widen rule from Kemerd's Broadside-RT (GPL-3.0).", "ZiZc3, Kemerd", fov(130)),
   ("Field of view 140 %", "Third person: the view 40 % wider (tan of half the angle x 1.4), proportions kept, cutscenes included; first person and other aspect ratios stay as shipped. Enable only one Field of view entry. ZiZc3's VI-Patch view cave, widen rule from Kemerd's Broadside-RT (GPL-3.0).", "ZiZc3, Kemerd", fov(140)),
+  ("Lighter shadows and volumetrics (base PS5 headroom)", "Shadow map at tier 1 (1280, as LPZ Framegen names it) and the volumetrics (raymarch and light) at tier 0: GPU time back for frame generation on a base PS5. The frame generation payload puts it on by itself on a base PS5 (its menu: Game patches, Lighter shadows). Sites and values from LPZ Framegen (Lilpez). Can be combined with the other patches.", "LPZ Framegen (Lilpez)", light_gfx),
 ]
+# the lighter-graphics patch shares no byte with any other built-in patch (it is on by default on a base PS5, so it is
+# combined with every one of them)
+def _overlap(a, al, b, bl): return a < b + bl and b < a + al
+for name, note, author, lines in variants:
+    if lines is light_gfx: continue
+    for addr, o, n in lines:
+        for la, lo, ln in light_gfx:
+            if _overlap(addr, len(o) // 2, la, len(lo) // 2):
+                sys.exit(f"light_gfx {la:#x} overlaps {name} {addr:#x}")
 ok = True
 for name, note, author, lines in variants:
     for addr, o, n in lines:
@@ -239,23 +261,23 @@ open(OUT, 'w', encoding='utf-8', newline='\n').write('\n'.join(x) + '\n')
 print("wrote", OUT)
 
 # optional 3rd argument: the same patches as a C table for the one payload, which applies the ones switched on
-# (/data/ps5-fg-patch-<id>, the in-game menu's "Game patches" page) at launch - no PS Patch System needed
+# (/data/ps5-fg/switches/patch-<id>, the in-game menu's "Game patches" page) at launch - no PS Patch System needed
 if len(sys.argv) > 3:
     ids = {"60 FPS": "fps-unlock", "Full refresh": "fps-full", "PSSR off": "pssr-off", "GPU memory": "gpumem",
            "Built-in FPS": "fpscounter", "Motion blur off": "noblur", "Locked 40": "fps-40",
-           "Skip intro": "skipintro", "Close game fix": "closefix", "PSSR scale 35": "pssr-35",
+           "Skip intro": "skipintro", "Close game fix": "closefix", "PSSR scale 35": "pssr-35", "PSSR scale 50": "pssr-50",
            "PSSR jitter 128": "pssr-jitter", "PSSR texture bias": "pssr-lodbias",
            "PS5 preset on PS5 Pro with TAA": "ps5-preset-taa", "L3+R3 effect image": "fx-lifetime",
            "PS5 preset": "ps5-preset", "Dynamic weather": "weather", "Story Mode Weather Fix": "weather-story",
            "Field of view 110": "fov-110", "Field of view 120": "fov-120", "Field of view 130": "fov-130",
-           "Field of view 140": "fov-140"}
+           "Field of view 140": "fov-140", "Lighter shadows": "lightgfx"}
     def pid_of(name):
         return next(v for k, v in ids.items() if name.startswith(k))
     def carr(h):
         return ", ".join(f"0x{h[i:i + 2]}" for i in range(0, len(h), 2))
     h = ["/* generated by patches/make_xml.py - do not edit. The game patches of patches/PPSA38500.xml (app 01.002.001),",
          " * each site with the original bytes it must hold before it is written: the one payload applies the ones",
-         " * switched on (/data/ps5-fg-patch-<id>) at launch, with the game stopped (native/one/patches.inc). */",
+         " * switched on (/data/ps5-fg/switches/patch-<id>) at launch, with the game stopped (native/one/patches.inc). */",
          "#pragma once", "#include <stdint.h>",
          "struct gp_line { uint32_t addr; uint32_t len; const uint8_t *orig, *patch; }; /* addr: eboot base 0x400000 */",
          "struct gp_patch { const char *id, *name; uint32_t nlines; const struct gp_line *lines; };"]

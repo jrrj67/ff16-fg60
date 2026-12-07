@@ -71,11 +71,11 @@ static int32_t flip_retry(int32_t handle, int32_t index, int32_t mode, int64_t a
     return rc;
 }
 
-/* ---- the owner's toggle (run until the game exits): the directory /data/ps5-fg-off means off.
+/* ---- the owner's toggle (run until the game exits): the directory /data/ps5-fg/switches/off means off.
  * FTP can make and remove directories on this console (STOR is refused), so from the PC:
  * native/tools/fg_toggle.py off | on | status. */
 #include <sys/stat.h>
-#define FG_OFF_FLAG "/data/ps5-fg-off"
+#define FG_OFF_FLAG "/data/ps5-fg/switches/off"
 static bool fg_wanted(void)
 {
     struct stat st;
@@ -100,9 +100,11 @@ static void fg_pause(const char *why)
  * (gpu_wait on, no stuck wait turned it off, vk_nocsbarrier not set) - ps5vk_queue.c */
 extern "C" uint32_t ps5vk_debug_compute_barrier(VkDevice device);
 
+static void gc_counters_append(void); /* gpucopy.inc */
 static void label_counters_append(void)
 {
-    flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
+    gc_counters_append();
+    flog("/data/ps5-fg/logs/ps5-lsfg-run.txt",
          "pacing: tsc_hz %llu period_ticks %llu pending_now %lld pending_max %lld bp_waits %llu bp_wait_ms %llu "
          "guard_waits %llu guard_timeouts %llu flip_retries %llu\n"
          "label loop: state %s arms %llu pauses %llu real_fallback_flips %llu | compute_barrier %u published %llu "
@@ -157,7 +159,7 @@ static bool wait_label(uint32_t seq)
  * 32-bit pixel (layout-agnostic, so the tiling does not matter): 10 -> 8 bits into LSFG's frame image, and the
  * generated 8-bit output back to 10 bits into our display buffer. The real frame keeps its 10 bits: it is saved to a
  * staging copy at copy-in (the game may reuse its buffer while the chain runs) and shown from there.
- * /data/ps5-fg-8bit turns it off (a game with 8-bit buffers). */
+ * /data/ps5-fg/switches/8bit turns it off (a game with 8-bit buffers). */
 static int g_px10 = -1; /* -1 not looked at yet, 1 convert, 0 plain copies */
 static void *g_real10 = nullptr;
 static bool px10_on(void)
@@ -165,7 +167,7 @@ static bool px10_on(void)
     if (g_px10 < 0)
     {
         struct stat st;
-        g_px10 = stat("/data/ps5-fg-8bit", &st) == 0 ? 0 : 1;
+        g_px10 = stat("/data/ps5-fg/switches/8bit", &st) == 0 ? 0 : 1;
         if (g_px10)
         {
             void *raw = malloc((size_t)g_buf_bytes + 64);
@@ -173,7 +175,7 @@ static bool px10_on(void)
             if (!g_real10)
                 g_px10 = 0;
         }
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "pixel format: %s\n",
+        flog("/data/ps5-fg/logs/ps5-worker.txt", "pixel format: %s\n",
              g_px10 ? "2:10:10:10 buffers (converted for LSFG)" : "8:8:8:8 buffers (or no staging memory)");
     }
     return g_px10 == 1;
@@ -265,6 +267,27 @@ __attribute__((target("avx2"))) static void px_8_to_10(void *dst, const void *sr
     _mm_sfence();
 }
 
+#include "gpucopy.inc"
+
+/* the pair guard: this pair was last flipped two frames ago. With at most 1 flip still queued (the
+ * last frame's real), both of its buffers are off screen and out of the queue - wait for that,
+ * a vblank at a time, up to ~200 ms (run 233835's squares were buffers rewritten while queued) */
+static void pair_guard(int32_t handle)
+{
+    int64_t p = vo_pending(handle);
+    if (p > 1)
+    {
+        g_guard_waits++;
+        for (int i = 0; p > 1 && i < 12; i++)
+        {
+            (void)sceVideoOutWaitVblank(handle);
+            p = vo_pending(handle);
+        }
+        if (p > 1)
+            g_guard_timeouts++;
+    }
+}
+
 static void do_frame(const label_slot &f, bool generate)
 {
     g_flips++;
@@ -284,9 +307,36 @@ static void do_frame(const label_slot &f, bool generate)
     g_frame_mapped = frame != nullptr;
     if (!frame || !src)
         generate = false;
-    if (generate)
+    /* v1.1: the copies on the GPU, in the chain's command buffer (gpucopy.inc). The pair and its guard come first:
+     * the GPU writes both of the pair's display buffers. */
+    const bool px10 = px10_on();
+    const uint64_t pair = (g_pair++) & 1;
+    const uint64_t gen_index = pair * 2, real_index = pair * 2 + 1;
+    bool gpu = false;
+    bool guarded = false;
+    VkBuffer gb_src = VK_NULL_HANDLE, gb_frame = VK_NULL_HANDLE, gb_real = VK_NULL_HANDLE, gb_gen = VK_NULL_HANDLE,
+             gb_out = VK_NULL_HANDLE;
+    if (generate && gc_ready())
     {
-        if (px10_on())
+        void *out = g_present_mapped ? g_present_mapped : g_backend->OutputMapped();
+        gb_src = gc_buffer(src);
+        gb_frame = gc_buffer(frame);
+        gb_real = gc_buffer((const void *)(uintptr_t)g_our_bufs[real_index]);
+        gb_gen = gc_buffer((const void *)(uintptr_t)g_our_bufs[gen_index]);
+        gb_out = gc_buffer(out);
+        gpu = gb_src && gb_frame && gb_real && gb_gen && gb_out && !g_present_mapped;
+        if (gpu)
+        {
+            pair_guard((int32_t)f.handle);
+            guarded = true;
+            g_gc_frames++;
+        }
+    }
+    if (generate && !gpu)
+        g_gc_cpu_frames++;
+    if (generate && !gpu)
+    {
+        if (px10)
         {
             /* the 10-bit original kept + LSFG's 8-bit copy; streamed (nothing cached to flush) when aligned */
             px_in_fused(g_real10, frame, src, (size_t)g_buf_bytes);
@@ -309,7 +359,21 @@ static void do_frame(const label_slot &f, bool generate)
         VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         if (vkResetCommandBuffer(g_cmd, 0) == VK_SUCCESS && vkBeginCommandBuffer(g_cmd, &bi) == VK_SUCCESS)
         {
+            if (gpu)
+            {
+                /* the game's frame into LSFG's frame image (8-bit) and, unchanged, into the pair's real buffer */
+                gc_dispatch(g_cmd, gb_src, gb_frame, px10 ? GC_TO8 : GC_COPY);
+                gc_dispatch(g_cmd, gb_src, gb_real, GC_COPY);
+                gc_barrier(g_cmd);
+            }
             made = g_backend->Record(g_cmd);
+            if (gpu && made)
+            {
+                /* LSFG's generated frame into the pair's generated buffer (10-bit) */
+                gc_barrier(g_cmd);
+                gc_dispatch(g_cmd, gb_out, gb_gen, px10 ? GC_TO10 : GC_COPY);
+                gc_barrier(g_cmd);
+            }
             const VkResult end_rc = vkEndCommandBuffer(g_cmd);
             if (end_rc != VK_SUCCESS)
             {
@@ -342,27 +406,12 @@ static void do_frame(const label_slot &f, bool generate)
     /* 3. present: generated then real, from one of two pairs of our display buffers (the pair a frame
      * uses was last on screen two frames ago). Both carry the game's flipArg (runs 223919+ flipped
      * generated frames with it without trouble); the real one is what the game's flip events count. */
-    const uint64_t pair = (g_pair++) & 1;
-    const uint64_t gen_index = pair * 2, real_index = pair * 2 + 1;
-    /* the guard: this pair was last flipped two frames ago. With at most 1 flip still queued (the
-     * last frame's real), both of its buffers are off screen and out of the queue - wait for that,
-     * a vblank at a time, up to ~200 ms (run 233835's squares were buffers rewritten while queued) */
-    {
-        int64_t p = vo_pending((int32_t)f.handle);
-        if (p > 1)
-        {
-            g_guard_waits++;
-            for (int i = 0; p > 1 && i < 12; i++)
-            {
-                (void)sceVideoOutWaitVblank((int32_t)f.handle);
-                p = vo_pending((int32_t)f.handle);
-            }
-            if (p > 1)
-                g_guard_timeouts++;
-        }
-    }
+    if (!guarded)
+        pair_guard((int32_t)f.handle);
+    if (gpu && chain_submitted)
+        real_copied = true; /* the GPU copied it, first in the chain */
     /* FF16: the real frame (10-bit staging copy) into its buffer while the chain runs on the GPU */
-    if (generate && frame && px10_on())
+    else if (!gpu && generate && frame && px10_on())
     {
         px_stream_copy((void *)(uintptr_t)g_our_bufs[real_index], g_real10, (size_t)g_buf_bytes);
         real_copied = true;
@@ -381,11 +430,14 @@ static void do_frame(const label_slot &f, bool generate)
         void *out = g_present_mapped ? g_present_mapped : g_backend->OutputMapped();
         if (out)
         {
-            ps5vk_flush_cpu_cache(out, (size_t)g_buf_bytes);
-            if (px10_on())
-                px_8_to_10((void *)(uintptr_t)g_our_bufs[gen_index], out, (size_t)g_buf_bytes);
-            else
-                memcpy((void *)(uintptr_t)g_our_bufs[gen_index], out, (size_t)g_buf_bytes);
+            if (!gpu) /* else the GPU converted it into our buffer, last in the chain */
+            {
+                ps5vk_flush_cpu_cache(out, (size_t)g_buf_bytes);
+                if (px10_on())
+                    px_8_to_10((void *)(uintptr_t)g_our_bufs[gen_index], out, (size_t)g_buf_bytes);
+                else
+                    memcpy((void *)(uintptr_t)g_our_bufs[gen_index], out, (size_t)g_buf_bytes);
+            }
             /* a generated frame is worth 2 vblanks of retrying, no more */
             g_last_rc = flip_retry((int32_t)f.handle, (int32_t)(g_our_start + gen_index), (int32_t)f.mode,
                                    (int64_t)f.arg, 2);
@@ -396,7 +448,7 @@ static void do_frame(const label_slot &f, bool generate)
     }
     /* the real frame: LSFG's copy of it when it ran (the game's buffer may already be in use again),
      * else the game's buffer itself */
-    const void *real = generate && frame ? (px10_on() ? (const void *)g_real10 : (const void *)frame) : src;
+    const void *real = gpu ? src : generate && frame ? (px10_on() ? (const void *)g_real10 : (const void *)frame) : src;
     if (real)
     {
         if (real_copied)
@@ -430,7 +482,7 @@ static void do_frame(const label_slot &f, bool generate)
         g_total_max = total;
     g_total_acc += total;
     if (g_flips <= 60)
-        flog("/data/ps5-framegen-logs/ps5-timing.txt",
+        flog("/data/ps5-fg/logs/ps5-timing.txt",
              "frame %llu label %u gen %d made %d: label-wait-total %llu us, copyin %llu us, chain %llu us, "
              "present (gen+real copies + flips) %llu us, real_rc %d, backlog-real-only so far %llu\n",
              (unsigned long long)g_flips, f.label, generate ? 1 : 0, made ? 1 : 0,
@@ -548,7 +600,7 @@ static void *frame_worker(void *arg)
     uint64_t idle_since = 0; /* when the worker last saw nothing pending while paused */
     for (;;)
     {
-        /* the owner's toggle, twice a second: the directory /data/ps5-fg-off means off */
+        /* the owner's toggle, twice a second: the directory /data/ps5-fg/switches/off means off */
         const uint64_t now = tsc();
         if (now >= next_poll)
         {
