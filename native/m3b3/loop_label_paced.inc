@@ -54,6 +54,7 @@ static bool g_pair_flipped[2] = {false, false};
 static uint64_t g_guard_wait_ns = 0, g_guard_cur_hits = 0, g_guard_strict = 0;
 static int32_t g_cur_buf_last = -9;
 static uint64_t g_slow_frames = 0, g_behind = 0;
+static uint64_t g_pipe_frames = 0, g_pipe_wait_ns = 0, g_pipe_wait_max_ns = 0, g_pipe_off_frames = 0;
 
 static int32_t vo_current(int32_t handle)
 {
@@ -132,6 +133,7 @@ static void label_counters_append(void)
          "pacing: tsc_hz %llu period_ticks %llu pending_now %lld pending_max %lld bp_waits %llu bp_wait_ms %llu "
          "guard_waits %llu guard_timeouts %llu guard_wait_ms %llu guard_cur_hits %llu guard_strict %llu cur_buf %d "
          "flip_retries %llu slow_frames %llu behind %llu\n"
+         "pipeline: frames %llu off_frames %llu wait_ms %llu wait_max_us %llu\n"
          "label loop: state %s arms %llu pauses %llu real_fallback_flips %llu | compute_barrier %u published %llu "
          "worker_done %llu real_flips %llu (last rc %d) real_only %llu "
          "label_wait_ms %llu label_timeouts %llu fallbacks %llu label_now %u\n",
@@ -141,7 +143,9 @@ static void label_counters_append(void)
          (unsigned long long)g_guard_waits, (unsigned long long)g_guard_timeouts,
          (unsigned long long)(g_guard_wait_ns / 1000000ull), (unsigned long long)g_guard_cur_hits,
          (unsigned long long)g_guard_strict, (int)g_cur_buf_last, (unsigned long long)g_flip_retries,
-         (unsigned long long)g_slow_frames, (unsigned long long)g_behind,
+         (unsigned long long)g_slow_frames, (unsigned long long)g_behind, (unsigned long long)g_pipe_frames,
+         (unsigned long long)g_pipe_off_frames, (unsigned long long)(g_pipe_wait_ns / 1000000ull),
+         (unsigned long long)(g_pipe_wait_max_ns / 1000ull),
          g_fatal ? "STOPPED (error)" : g_stopped ? "off" : "ON", (unsigned long long)g_arms,
          (unsigned long long)g_pauses, (unsigned long long)g_real_fallback_flips,
          g_vkdevice ? ps5vk_debug_compute_barrier(g_vkdevice) : 9u,
@@ -357,6 +361,99 @@ static void pair_guard(int32_t handle, uint64_t pair)
     }
 }
 
+static void frame_tail(const label_slot &f, bool generate, bool made, uint64_t t0, uint64_t t1, uint64_t t2,
+                       uint64_t t3)
+{
+    g_copyin_ns += TSC_NS(t0, t1);
+    g_gpu_ns += TSC_NS(t1, t2);
+    g_copyout_ns += TSC_NS(t2, t3);
+    const uint64_t total = TSC_NS(t0, t3);
+    if (total < g_total_min)
+        g_total_min = total;
+    if (total > g_total_max)
+        g_total_max = total;
+    g_total_acc += total;
+    if (g_flips <= 60)
+        flog("/data/ps5-fg/logs/ps5-timing.txt",
+             "frame %llu label %u gen %d made %d: label-wait-total %llu us, copyin %llu us, chain %llu us, "
+             "present (gen+real copies + flips) %llu us, real_rc %d, backlog-real-only so far %llu\n",
+             (unsigned long long)g_flips, f.label, generate ? 1 : 0, made ? 1 : 0,
+             (unsigned long long)(g_label_wait_ns / 1000), (unsigned long long)(TSC_NS(t0, t1) / 1000),
+             (unsigned long long)(TSC_NS(t1, t2) / 1000), (unsigned long long)(TSC_NS(t2, t3) / 1000),
+             (int)g_last_real_rc, (unsigned long long)g_real_only);
+    else if (TSC_NS(t0, t3) > 28000000ull && g_slow_frames < 120)
+    {
+        /* teste5: the frames that leave no room for the next one (budget 33.3 ms), with where the time went */
+        g_slow_frames++;
+        flog("/data/ps5-fg/logs/ps5-timing.txt",
+             "SLOW frame %llu gen %d made %d: total %llu us, copyin %llu us, chain+guard %llu us, present %llu us, "
+             "guard_waits %llu guard_wait_ms %llu pending %lld cur_buf %d real_only %llu behind %llu\n",
+             (unsigned long long)g_flips, generate ? 1 : 0, made ? 1 : 0, (unsigned long long)(TSC_NS(t0, t3) / 1000),
+             (unsigned long long)(TSC_NS(t0, t1) / 1000), (unsigned long long)(TSC_NS(t1, t2) / 1000),
+             (unsigned long long)(TSC_NS(t2, t3) / 1000), (unsigned long long)g_guard_waits,
+             (unsigned long long)(g_guard_wait_ns / 1000000ull), (long long)vo_pending((int32_t)f.handle),
+             (int)g_cur_buf_last, (unsigned long long)g_real_only, (unsigned long long)g_behind);
+    }
+    if ((g_flips % 300) == 0) /* every ~10 s: keep the title's writes few over a long session */
+        write_counters("running");
+    if (!g_stopped && g_burst_left > 0 && --g_burst_left == 0)
+        stop_loop("burst complete");
+}
+
+/* teste6: the pipelined present. Run teste5 showed the chain's wall time at ~22 ms once the game is busy: our
+ * submission goes into the same GPU ring behind the game's next frame, and the worker waited for it, then for the
+ * pair guard (32.5 ms of 33.3 per frame, so any hiccup cost a generated frame). Now frame N's chain (real copy,
+ * generation, generated copy - all on the GPU) is submitted and the worker moves on; its two flips happen when frame
+ * N+1's label is in, by which time the chain (ahead of that label in the ring) is done. One frame more latency, no
+ * waiting on the GPU. /data/ps5-fg/switches/no-pipeline goes back to teste5's way. */
+struct pend_frame
+{
+    bool valid, made;
+    label_slot f;
+    uint64_t pair;
+};
+static pend_frame g_pend = {};
+
+static void pend_flush(void)
+{
+    if (!g_pend.valid)
+        return;
+    g_pend.valid = false;
+    const label_slot &f = g_pend.f;
+    const uint64_t w0 = tsc();
+    bool made = g_pend.made;
+    if (vkQueueWaitIdle(g_queue) != VK_SUCCESS)
+    {
+        stop_loop("vkQueueWaitIdle failed (pipelined chain)");
+        made = false;
+    }
+    const uint64_t w = TSC_NS(w0, tsc());
+    g_pipe_wait_ns += w;
+    if (w > g_pipe_wait_max_ns)
+        g_pipe_wait_max_ns = w;
+    const uint64_t gen_index = g_pend.pair * 2, real_index = g_pend.pair * 2 + 1;
+    if (made)
+    {
+        g_generated++;
+        g_last_rc = flip_retry((int32_t)f.handle, (int32_t)(g_our_start + gen_index), (int32_t)f.mode,
+                               (int64_t)f.arg, 2);
+        g_submitted++;
+        if (g_last_rc == 0)
+            g_submit_ok++;
+    }
+    g_last_real_rc =
+        flip_retry((int32_t)f.handle, (int32_t)(g_our_start + real_index), (int32_t)f.mode, (int64_t)f.arg, 30);
+    g_real_flips++;
+    if (g_last_real_rc != 0)
+    {
+        (void)flip_retry((int32_t)f.handle, (int32_t)f.buf, (int32_t)f.mode, (int64_t)f.arg, 30);
+        g_real_fallback_flips++;
+        stop_loop("a real flip into our buffers failed");
+    }
+    g_pair_flipped[g_pend.pair] = true;
+    g_pair_last_flip[g_pend.pair] = g_flip_count;
+}
+
 static void do_frame(const label_slot &f, bool generate)
 {
     g_flips++;
@@ -370,6 +467,8 @@ static void do_frame(const label_slot &f, bool generate)
     /* 1. the frame is fully rendered once its label is in */
     if (f.label)
         (void)wait_label(f.label);
+    /* teste6: the previous frame's flips (its chain ran ahead of this frame's label in the GPU ring) */
+    pend_flush();
     const uint64_t t0 = tsc();
     const void *src = (const void *)(uintptr_t)game_buf(f.buf);
     void *frame = FG_FRAME_MAPPED(); /* Input(count): this frame's image, captured before Record */
@@ -400,6 +499,71 @@ static void do_frame(const label_slot &f, bool generate)
          * waited on 327 of 1200 frames and pushed generated flips late) */
         if (gpu)
             g_gc_frames++;
+    }
+    struct stat pst;
+    const bool pipe_on = stat("/data/ps5-fg/switches/no-pipeline", &pst) != 0;
+    if (generate && gpu && !pipe_on)
+        g_pipe_off_frames++;
+    if (generate && gpu && pipe_on)
+    {
+        /* the pair must be off screen and out of the queue before the GPU writes it */
+        pair_guard((int32_t)f.handle, pair);
+        const uint64_t t1 = tsc();
+        bool made = false, submitted = false;
+        VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        if (vkResetCommandBuffer(g_cmd, 0) == VK_SUCCESS && vkBeginCommandBuffer(g_cmd, &bi) == VK_SUCCESS)
+        {
+            gc_dispatch(g_cmd, gb_src, gb_real, GC_COPY);                        /* the real frame, 10-bit as is */
+            gc_dispatch(g_cmd, gb_src, gb_frame, px10 ? GC_TO8 : GC_COPY);       /* the generator's input */
+            gc_barrier(g_cmd);
+            made = FG_RECORD(g_cmd);
+            if (made)
+            {
+                gc_barrier(g_cmd);
+#if G6_MIHAWK
+                struct stat mst;
+                const bool ring_only = stat("/data/ps5-fg/switches/mh-ring", &mst) == 0;
+                gc_dispatch(g_cmd, ring_only ? gb_frame : gb_out, gb_gen, px10 ? GC_TO10 : GC_COPY);
+#else
+                gc_dispatch(g_cmd, gb_out, gb_gen, px10 ? GC_TO10 : GC_COPY);
+#endif
+            }
+            gc_barrier(g_cmd);
+            if (vkEndCommandBuffer(g_cmd) == VK_SUCCESS)
+            {
+                VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
+                si.commandBufferCount = 1;
+                si.pCommandBuffers = &g_cmd;
+                const VkResult r = vkQueueSubmit(g_queue, 1, &si, VK_NULL_HANDLE);
+                if (r == VK_SUCCESS)
+                    submitted = true;
+                else
+                    g_last_submit_rc = (int64_t)r;
+            }
+        }
+        const uint64_t t2 = tsc();
+        if (submitted)
+        {
+            g_pipe_frames++;
+            g_pend.valid = true;
+            g_pend.made = made;
+            g_pend.f = f;
+            g_pend.pair = pair;
+        }
+        else
+        {
+            /* nothing went to the GPU: the real frame by the CPU, flipped now, and stop */
+            stop_loop("the pipelined chain could not be submitted");
+            made = false;
+            memcpy((void *)(uintptr_t)g_our_bufs[real_index], src, (size_t)g_buf_bytes);
+            g_last_real_rc = flip_retry((int32_t)f.handle, (int32_t)(g_our_start + real_index), (int32_t)f.mode,
+                                        (int64_t)f.arg, 30);
+            g_real_flips++;
+            g_pair_flipped[pair] = true;
+            g_pair_last_flip[pair] = g_flip_count;
+        }
+        frame_tail(f, generate, made, t0, t1, t2, tsc());
+        return;
     }
     if (generate && !gpu && px10 && !g_real10)
         generate = false; /* the CPU path needs the staging copy it could not get */
@@ -602,40 +766,7 @@ static void do_frame(const label_slot &f, bool generate)
     g_pair_last_flip[pair] = g_flip_count;
     const uint64_t t3 = tsc();
 
-    g_copyin_ns += TSC_NS(t0, t1);
-    g_gpu_ns += TSC_NS(t1, t2);
-    g_copyout_ns += TSC_NS(t2, t3);
-    const uint64_t total = TSC_NS(t0, t3);
-    if (total < g_total_min)
-        g_total_min = total;
-    if (total > g_total_max)
-        g_total_max = total;
-    g_total_acc += total;
-    if (g_flips <= 60)
-        flog("/data/ps5-fg/logs/ps5-timing.txt",
-             "frame %llu label %u gen %d made %d: label-wait-total %llu us, copyin %llu us, chain %llu us, "
-             "present (gen+real copies + flips) %llu us, real_rc %d, backlog-real-only so far %llu\n",
-             (unsigned long long)g_flips, f.label, generate ? 1 : 0, made ? 1 : 0,
-             (unsigned long long)(g_label_wait_ns / 1000), (unsigned long long)(TSC_NS(t0, t1) / 1000),
-             (unsigned long long)(TSC_NS(t1, t2) / 1000), (unsigned long long)(TSC_NS(t2, t3) / 1000),
-             (int)g_last_real_rc, (unsigned long long)g_real_only);
-    else if (TSC_NS(t0, t3) > 28000000ull && g_slow_frames < 120)
-    {
-        /* teste5: the frames that leave no room for the next one (budget 33.3 ms), with where the time went */
-        g_slow_frames++;
-        flog("/data/ps5-fg/logs/ps5-timing.txt",
-             "SLOW frame %llu gen %d made %d: total %llu us, copyin %llu us, chain+guard %llu us, present %llu us, "
-             "guard_waits %llu guard_wait_ms %llu pending %lld cur_buf %d real_only %llu behind %llu\n",
-             (unsigned long long)g_flips, generate ? 1 : 0, made ? 1 : 0, (unsigned long long)(TSC_NS(t0, t3) / 1000),
-             (unsigned long long)(TSC_NS(t0, t1) / 1000), (unsigned long long)(TSC_NS(t1, t2) / 1000),
-             (unsigned long long)(TSC_NS(t2, t3) / 1000), (unsigned long long)g_guard_waits,
-             (unsigned long long)(g_guard_wait_ns / 1000000ull), (long long)vo_pending((int32_t)f.handle),
-             (int)g_cur_buf_last, (unsigned long long)g_real_only, (unsigned long long)g_behind);
-    }
-    if ((g_flips % 300) == 0) /* every ~10 s: keep the title's writes few over a long session */
-        write_counters("running");
-    if (!g_stopped && g_burst_left > 0 && --g_burst_left == 0)
-        stop_loop("burst complete");
+    frame_tail(f, generate, made, t0, t1, t2, t3);
 }
 
 typedef uint64_t (*fn6)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
@@ -770,9 +901,22 @@ static void *frame_worker(void *arg)
         {
             if (!want)
                 fg_pause("toggled off");
+            /* teste6: a pending frame whose successor is late (a loading screen) is flipped after 50 ms */
+            if (g_pend.valid)
+            {
+                if (idle_since == 0)
+                    idle_since = tsc();
+                else if (TSC_NS(idle_since, tsc()) > 50000000ull)
+                {
+                    pend_flush();
+                    idle_since = 0;
+                }
+            }
             usleep(250);
             continue;
         }
+        /* teste6: paused or stopped - the last pending frame goes to the screen before the game's own flips */
+        pend_flush();
         /* paused (or stopped for good). A hook already past its g_stopped check may still publish
          * one frame, so arm again only after 100 ms with nothing pending. */
         if (want && !g_fatal)
