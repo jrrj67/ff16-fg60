@@ -358,6 +358,8 @@ int main(void) {
             out("wrote /data/ps5-lsfg/Lossless.dll (%zu bytes)\n", off);
         }
     }
+#elif defined(ONE_NO_DLL) && ONE_NO_DLL
+    out("MihawkGen build: no Lossless.dll needed\n");
 #else
     out("using the Lossless.dll already in /data/ps5-lsfg (not embedded in this build)\n");
 #endif

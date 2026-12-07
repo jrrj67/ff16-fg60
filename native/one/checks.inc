@@ -92,7 +92,7 @@ int one_verify_game(int pid, uintptr_t base) {
 #endif
 }
 
-#if ONE_TESTER
+#if ONE_TESTER && !ONE_NO_DLL
 #define DLL_PATH "/data/ps5-lsfg/Lossless.dll"
 #define DLL_SIZE 7521280ull
 #define DLL_FNV 0xf472bfac9b8e3813ull /* Lossless Scaling 3.2.2.0's Lossless.dll */

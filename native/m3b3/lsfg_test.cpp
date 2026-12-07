@@ -1903,8 +1903,12 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
     /* 3. the player's Lossless.dll -> SPIR-V shader modules */
     const std::string path = lsfg::FindLosslessDll(LSFG_FOLDER);
     lsfg::ShaderModules modules;
+#if !G6_MIHAWK /* v2.1: MihawkGen carries its own shaders; no Lossless.dll is read */
     if (lsfg::LoadShaderModules(path, modules) != lsfg::LosslessStatus::Ok)
         return 9;
+#else
+    (void)path;
+#endif
     mark(6);
 
     /* 4. the LSFG backend */

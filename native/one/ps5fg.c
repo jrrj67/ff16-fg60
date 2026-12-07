@@ -73,6 +73,9 @@ int m3b3c_main(void);
 #ifndef ONE_TESTER
 #define ONE_TESTER 0 /* build.sh TESTER=1: no Lossless.dll inside (the player brings their own) */
 #endif
+#ifndef ONE_NO_DLL
+#define ONE_NO_DLL 0 /* build.sh NO_DLL=1: MihawkGen builds, no Lossless.dll asked for */
+#endif
 /* ONE_DIAG (build.sh DIAG=1, item 58): the fingerprint mismatch is a logged warning, not a stop, so a run on a
  * tester's different build still produces logs; the per-write guards stay hard (checks.inc). */
 #ifndef ONE_CONTROL
@@ -695,7 +698,7 @@ int main(void) {
         one_report(model, mib, fw); /* report.zip: after the settings file, and after the last loader log was kept aside */
     }
     report_switches();
-#if ONE_TESTER
+#if ONE_TESTER && !ONE_NO_DLL /* ONE_NO_DLL (MihawkGen builds): no Lossless.dll needed */
     if (!tester_dll_ok()) {
         out("ps5-fg: done\n");
         return 1;

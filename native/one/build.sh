@@ -108,6 +108,8 @@ fi
 # CONTROL=1: a diagnostic - the launch hook and the world wait only: no display buffers of ours (NBUF=0), no late
 # allocation, no module. Tells whether the game survives the hook itself and what it allocates.
 # NBUF=n: our display buffers appended to the game's 2 (default: the firmware row, 4; 6 = three pairs for the paced loop)
+# NO_DLL=1 (MihawkGen builds): the payload does not ask for Lossless.dll
+if [ "${NO_DLL:-0}" = 1 ]; then DEFS="$DEFS -DONE_NO_DLL=1"; fi
 if [ -n "${NBUF:-}" ]; then DEFS="$DEFS -DNBUF=${NBUF}"; fi
 if [ "${CONTROL:-0}" = 1 ]; then OUT="${OUT%.elf}-control.elf"; DEFS="$DEFS -DONE_CONTROL=1 -DNBUF=0 -DNO_LATE_ALLOC=1"; fi
 rm -f "$HERE/$OUT"
