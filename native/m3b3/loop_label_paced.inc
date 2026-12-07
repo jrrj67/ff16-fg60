@@ -55,6 +55,10 @@ static uint64_t g_guard_wait_ns = 0, g_guard_cur_hits = 0, g_guard_strict = 0;
 static int32_t g_cur_buf_last = -9;
 static uint64_t g_slow_frames = 0, g_behind = 0;
 static uint64_t g_pipe_frames = 0, g_pipe_wait_ns = 0, g_pipe_wait_max_ns = 0, g_pipe_off_frames = 0;
+static volatile int g_sub_req = 0; /* 0 idle, 1 handed over, 2 done */
+static volatile int g_sub_rc = 0;
+static bool g_sub_tried = false, g_sub_ok = false;
+static uint64_t g_sub_async = 0, g_sub_wait_ns = 0, g_sub_wait_max_ns = 0;
 
 static int32_t vo_current(int32_t handle)
 {
@@ -133,7 +137,8 @@ static void label_counters_append(void)
          "pacing: tsc_hz %llu period_ticks %llu pending_now %lld pending_max %lld bp_waits %llu bp_wait_ms %llu "
          "guard_waits %llu guard_timeouts %llu guard_wait_ms %llu guard_cur_hits %llu guard_strict %llu cur_buf %d "
          "flip_retries %llu slow_frames %llu behind %llu\n"
-         "pipeline: frames %llu off_frames %llu wait_ms %llu wait_max_us %llu\n"
+         "pipeline: frames %llu off_frames %llu wait_ms %llu wait_max_us %llu | submit thread %d async %llu "
+         "wait_ms %llu wait_max_us %llu\n"
          "label loop: state %s arms %llu pauses %llu real_fallback_flips %llu | compute_barrier %u published %llu "
          "worker_done %llu real_flips %llu (last rc %d) real_only %llu "
          "label_wait_ms %llu label_timeouts %llu fallbacks %llu label_now %u\n",
@@ -145,7 +150,8 @@ static void label_counters_append(void)
          (unsigned long long)g_guard_strict, (int)g_cur_buf_last, (unsigned long long)g_flip_retries,
          (unsigned long long)g_slow_frames, (unsigned long long)g_behind, (unsigned long long)g_pipe_frames,
          (unsigned long long)g_pipe_off_frames, (unsigned long long)(g_pipe_wait_ns / 1000000ull),
-         (unsigned long long)(g_pipe_wait_max_ns / 1000ull),
+         (unsigned long long)(g_pipe_wait_max_ns / 1000ull), g_sub_ok ? 1 : 0, (unsigned long long)g_sub_async,
+         (unsigned long long)(g_sub_wait_ns / 1000000ull), (unsigned long long)(g_sub_wait_max_ns / 1000ull),
          g_fatal ? "STOPPED (error)" : g_stopped ? "off" : "ON", (unsigned long long)g_arms,
          (unsigned long long)g_pauses, (unsigned long long)g_real_fallback_flips,
          g_vkdevice ? ps5vk_debug_compute_barrier(g_vkdevice) : 9u,
@@ -406,9 +412,49 @@ static void frame_tail(const label_slot &f, bool generate, bool made, uint64_t t
  * generation, generated copy - all on the GPU) is submitted and the worker moves on; its two flips happen when frame
  * N+1's label is in, by which time the chain (ahead of that label in the ring) is done. One frame more latency, no
  * waiting on the GPU. /data/ps5-fg/switches/no-pipeline goes back to teste5's way. */
+/* teste7: ps5vk's vkQueueSubmit returns only once the GPU is done (it polls the submission's marker), so with the
+ * game busy it held the worker ~22 ms (run teste6: "chain+guard" 20-23 ms, the GPU wait at the next label 0). The
+ * submit now runs on its own thread; the worker records, guards, hands it over and moves on. */
+alignas(0x4000) static uint8_t g_submit_stack[512u * 1024u];
+static void *submit_thread(void *arg)
+{
+    (void)arg;
+    for (;;)
+    {
+        if (__atomic_load_n(&g_sub_req, __ATOMIC_ACQUIRE) == 1)
+        {
+            VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
+            si.commandBufferCount = 1;
+            si.pCommandBuffers = &g_cmd;
+            g_sub_rc = (int)vkQueueSubmit(g_queue, 1, &si, VK_NULL_HANDLE);
+            __atomic_store_n(&g_sub_req, 2, __ATOMIC_RELEASE);
+        }
+        else
+            usleep(100);
+    }
+    return nullptr;
+}
+static void start_submit_thread(void)
+{
+    g_sub_tried = true;
+    pthread_attr_t attr;
+    pthread_t th = {};
+    int rc_set = -99, rc_create = -99;
+    if (pthread_attr_init(&attr) == 0)
+    {
+        rc_set = pthread_attr_setstack(&attr, g_submit_stack, sizeof(g_submit_stack));
+        if (rc_set == 0)
+            rc_create = pthread_create(&th, &attr, submit_thread, nullptr);
+        pthread_attr_destroy(&attr);
+    }
+    g_sub_ok = rc_create == 0;
+    flog("/data/ps5-fg/logs/ps5-worker.txt", "submit thread: setstack %d create %d -> %s\n", rc_set, rc_create,
+         g_sub_ok ? "asynchronous submits" : "submitting on the worker");
+}
+
 struct pend_frame
 {
-    bool valid, made;
+    bool valid, made, async;
     label_slot f;
     uint64_t pair;
 };
@@ -422,6 +468,22 @@ static void pend_flush(void)
     const label_slot &f = g_pend.f;
     const uint64_t w0 = tsc();
     bool made = g_pend.made;
+    if (g_pend.async)
+    {
+        while (__atomic_load_n(&g_sub_req, __ATOMIC_ACQUIRE) == 1)
+            usleep(100);
+        __atomic_store_n(&g_sub_req, 0, __ATOMIC_RELEASE);
+        const uint64_t sw = TSC_NS(w0, tsc());
+        g_sub_wait_ns += sw;
+        if (sw > g_sub_wait_max_ns)
+            g_sub_wait_max_ns = sw;
+        if (g_sub_rc != 0)
+        {
+            g_last_submit_rc = (int64_t)g_sub_rc;
+            stop_loop("vkQueueSubmit failed (submit thread)");
+            made = false;
+        }
+    }
     if (vkQueueWaitIdle(g_queue) != VK_SUCCESS)
     {
         stop_loop("vkQueueWaitIdle failed (pipelined chain)");
@@ -506,10 +568,10 @@ static void do_frame(const label_slot &f, bool generate)
         g_pipe_off_frames++;
     if (generate && gpu && pipe_on)
     {
-        /* the pair must be off screen and out of the queue before the GPU writes it */
-        pair_guard((int32_t)f.handle, pair);
+        if (!g_sub_tried)
+            start_submit_thread();
         const uint64_t t1 = tsc();
-        bool made = false, submitted = false;
+        bool made = false, submitted = false, async = false;
         VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         if (vkResetCommandBuffer(g_cmd, 0) == VK_SUCCESS && vkBeginCommandBuffer(g_cmd, &bi) == VK_SUCCESS)
         {
@@ -531,14 +593,26 @@ static void do_frame(const label_slot &f, bool generate)
             gc_barrier(g_cmd);
             if (vkEndCommandBuffer(g_cmd) == VK_SUCCESS)
             {
-                VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
-                si.commandBufferCount = 1;
-                si.pCommandBuffers = &g_cmd;
-                const VkResult r = vkQueueSubmit(g_queue, 1, &si, VK_NULL_HANDLE);
-                if (r == VK_SUCCESS)
-                    submitted = true;
+                /* recorded (no pixels touched yet); the pair must be off screen and out of the queue before the GPU
+                 * writes it */
+                pair_guard((int32_t)f.handle, pair);
+                if (g_sub_ok)
+                {
+                    __atomic_store_n(&g_sub_req, 1, __ATOMIC_RELEASE);
+                    submitted = async = true;
+                    g_sub_async++;
+                }
                 else
-                    g_last_submit_rc = (int64_t)r;
+                {
+                    VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
+                    si.commandBufferCount = 1;
+                    si.pCommandBuffers = &g_cmd;
+                    const VkResult r = vkQueueSubmit(g_queue, 1, &si, VK_NULL_HANDLE);
+                    if (r == VK_SUCCESS)
+                        submitted = true;
+                    else
+                        g_last_submit_rc = (int64_t)r;
+                }
             }
         }
         const uint64_t t2 = tsc();
@@ -547,6 +621,7 @@ static void do_frame(const label_slot &f, bool generate)
             g_pipe_frames++;
             g_pend.valid = true;
             g_pend.made = made;
+            g_pend.async = async;
             g_pend.f = f;
             g_pend.pair = pair;
         }
