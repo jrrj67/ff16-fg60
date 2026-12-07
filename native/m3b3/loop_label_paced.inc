@@ -130,6 +130,8 @@ static void gc_counters_append(void); /* gpucopy.inc */
 #if G6_MIHAWK
 static void mh_counters_append(void); /* mihawk.inc */
 #endif
+static uint64_t g_hitch_pauses = 0, g_hitch_frames = 0;
+static int g_hitch_left = 0;
 static void label_counters_append(void)
 {
     gc_counters_append();
@@ -141,6 +143,8 @@ static void label_counters_append(void)
         size_t az = 0, au = 0, al = 0, ap = 0;
         lsfg_heap_sys(&sc, &sb);
         lsfg_heap_arena_stats(&az, &au, &al, &ap, &aa, &af);
+        flog("/data/ps5-fg/logs/ps5-lsfg-run.txt", "hitch pause: %llu pauses, %llu real-only frames\n",
+             (unsigned long long)g_hitch_pauses, (unsigned long long)g_hitch_frames);
         flog("/data/ps5-fg/logs/ps5-lsfg-run.txt",
              "heap: game-heap calls %llu (%llu KiB asked) | arena %zu KiB, cut %zu, live %zu, peak %zu KiB, blocks %llu, "
              "no room %llu\n", sc, sb >> 10, az >> 10, au >> 10, al >> 10, ap >> 10, aa, af);
@@ -547,6 +551,31 @@ static void do_frame(const label_slot &f, bool generate)
     /* teste6: the previous frame's flips (its chain ran ahead of this frame's label in the GPU ring) */
     pend_flush();
     const uint64_t t0 = tsc();
+    /* v2.0.1 test 3: FF16 went down (no CPU signal - the GPU or the system) opening the map. A hitch in the game's own
+     * frames (a menu, the map, a load) now stops generation for ~2 s: only the real frames are shown meanwhile, so no
+     * chain of ours runs beside the game's heavy GPU work. /data/ps5-fg/switches/no-hitch-pause turns this off. */
+    {
+        static uint64_t prev_t0 = 0;
+        static int hp_checked = 0, hp_off = 0;
+        if (!hp_checked)
+        {
+            struct stat hst;
+            hp_off = stat("/data/ps5-fg/switches/no-hitch-pause", &hst) == 0;
+            hp_checked = 1;
+        }
+        if (!hp_off && prev_t0 && TSC_NS(prev_t0, t0) > 70000000ull)
+        {
+            g_hitch_pauses++;
+            g_hitch_left = 60;
+        }
+        prev_t0 = t0;
+        if (g_hitch_left > 0)
+        {
+            g_hitch_left--;
+            g_hitch_frames++;
+            generate = false;
+        }
+    }
     const void *src = (const void *)(uintptr_t)game_buf(f.buf);
     void *frame = FG_FRAME_MAPPED(); /* Input(count): this frame's image, captured before Record */
     g_frame_mapped = frame != nullptr;
