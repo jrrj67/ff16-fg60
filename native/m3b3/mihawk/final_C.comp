@@ -153,7 +153,7 @@ void main()
 			// wrong there, and their half-and-half blend is the ghost - two pictures at once. The mask's choice of
 			// frame is shown alone instead (one picture, a little off, rather than two).
 			const vec3 dd = abs(w0 - w1);
-			const float disagree = smoothstep(32.0 / 255.0, 96.0 / 255.0, max(dd.r, max(dd.g, dd.b)));
+			const float disagree = smoothstep(12.0 / 255.0, 40.0 / 255.0, max(dd.r, max(dd.g, dd.b)));
 			w = mix(m, m >= 0.5 ? 1.0 : 0.0, disagree);
 		}
 		imageStore(outputImage, p, vec4(mix(still, mix(w1, w0, w), motion), 1.0));

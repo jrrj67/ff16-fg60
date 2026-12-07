@@ -381,5 +381,5 @@ static void mh_counters_append(void)
 {
     flog("/data/ps5-fg/logs/ps5-lsfg-run.txt", "mihawk: %s | frames %llu generated %llu | final %s\n",
          g_mh_ready ? "ready" : "NOT READY", (unsigned long long)g_mh_count, (unsigned long long)g_mh_made,
-         g_mh_classic ? "v2 (mh-classic)" : g_mh_nopick ? "text only (mh-nopick)" : "camera fix only (v2.1 teste2)");
+         g_mh_classic ? "v2 (mh-classic)" : g_mh_nopick ? "text only (mh-nopick)" : "camera fix only, stronger (v2.1 teste3)");
 }
