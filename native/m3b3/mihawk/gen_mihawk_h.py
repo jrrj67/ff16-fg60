@@ -36,19 +36,34 @@ for line in pass_block.strip().splitlines():
     passes.append((k, nbind, npush, gx, gy, types, img, push))
 
 # ---- shaders
-def compile_glsl(name):
+def compile_glsl(name, edit=None):
     with tempfile.TemporaryDirectory() as d:
+        src = (HERE / name).read_text()
+        if edit:
+            src = edit(src)
+        (Path(d) / "s.comp").write_text(src)
         out = Path(d) / "o.spv"
-        subprocess.run(["glslangValidator", "-V", "--target-env", "vulkan1.1", "-o", str(out), str(HERE / name)],
+        subprocess.run(["glslangValidator", "-V", "--target-env", "vulkan1.1", "-o", str(out), str(Path(d) / "s.comp")],
                        check=True, stdout=subprocess.DEVNULL)
         return out.read_bytes()
+
+# ps5vk takes the workgroup size from the module's literal LocalSize, not from a specialisation constant (its compiler
+# then builds 8x8xLZ and vkCreateComputePipelines refuses the mismatch: console run 2026-12-07): one conv module per LZ,
+# with local_size_z written out (the LZ constant stays, specialised to the same value)
+def conv_lz(lz):
+    def edit(src):
+        assert "local_size_z_id = 5" in src
+        return src.replace("local_size_z_id = 5", f"local_size_z = {lz}")
+    return compile_glsl("nn_conv_ps5.comp", edit)
 
 spv = {
     "down": (HERE / "nn_downsample.comp.spv").read_bytes(),
     "pool": (HERE / "nn_pool.comp.spv").read_bytes(),
     "prep": compile_glsl("nn_prep_ns.comp"),
     "update": (HERE / "nn_update.comp.spv").read_bytes(),
-    "conv": compile_glsl("nn_conv_ps5.comp"),
+    "conv1": conv_lz(1),
+    "conv2": conv_lz(2),
+    "conv4": conv_lz(4),
     "final": compile_glsl("final_C.comp"),
     "rcas": compile_glsl("rcas.comp"),
 }
@@ -64,7 +79,8 @@ def kernel_info(name):
     if name == "update":
         return "update", 16, []
     if name.startswith("conv_"):
-        return "conv", 16, [int(x) for x in name.split("_")[1:]]
+        spec = [int(x) for x in name.split("_")[1:]]
+        return f"conv{spec[5]}", 16, spec
     if name.startswith("final_"):
         return "final", 36, []
     if name == "rcas":
