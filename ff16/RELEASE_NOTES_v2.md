@@ -11,7 +11,7 @@ A v1.1 com LSFG continua disponível como `ff16-fg-60-v1.1-lsfg.elf`.
 
 O `Lossless.dll` 3.2.2.0 ainda precisa estar em `/data/ps5-lsfg/`: o gerador não usa mais o LSFG, mas o payload confere o arquivo antes de carregar.
 
-Configuração recomendada, igual à anterior: **Quality + FG: teto 1620p (75%)** junto com **Frame generation: liberar 2 GiB de memoria**.
+Configuração recomendada: só **Frame generation: liberar 2 GiB de memoria**, no modo Qualidade, sem teto de resolução. Os tetos do XML eram para o LSFG da v1.1.
 
 `ff16-fg-60.elf` SHA-256: `63df815e914827493297d310e83d5483f288a1c209f93796583d94abe67366e6`
 
