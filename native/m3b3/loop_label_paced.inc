@@ -567,7 +567,7 @@ static void do_frame(const label_slot &f, bool generate)
         if (!hp_off && prev_t0 && TSC_NS(prev_t0, t0) > 70000000ull)
         {
             g_hitch_pauses++;
-            g_hitch_left = hp_long ? 60 : 24; /* v2.1: shorter; a hitch inside it starts it again */
+            g_hitch_left = 60;
         }
         prev_t0 = t0;
         if (g_hitch_left > 0)

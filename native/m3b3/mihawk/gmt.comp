@@ -1,0 +1,83 @@
+#version 450
+// FF16 v2.1: the camera's motion per tile (16x9 tiles), searched around gm.comp's global shift: parallax (the near ground
+// moves further than the far hills on a turn) and rotations, which one global shift cannot follow. One workgroup per tile.
+// Writes (S.x, S.y, confidence, 0) per tile; final_C reads it interpolated between the tiles' centres.
+// SPDX-License-Identifier: GPL-3.0-or-later
+layout(local_size_x = 64) in;
+layout(binding = 0) uniform sampler2D frame0;   // previous
+layout(binding = 1) uniform sampler2D frame1;   // current
+layout(binding = 2) uniform sampler2D globalState;
+layout(binding = 3, rgba16f) uniform writeonly image2D tileOut;
+layout(push_constant) uniform Params { int unused; } params;
+
+shared float sp[256];
+shared float sad[64];
+shared int sidx[64];
+
+float luma(sampler2D t, ivec2 q, int blur)
+{
+	const ivec2 hi = textureSize(t, 0) - 1;
+	if (blur == 0)
+		return dot(texelFetch(t, clamp(q, ivec2(0), hi), 0).rgb, vec3(0.299, 0.587, 0.114));
+	const vec2 sz = vec2(hi + 1);
+	const vec3 a = textureLod(t, (vec2(q - blur) + 1.0) / sz, 0.0).rgb;
+	const vec3 b = textureLod(t, (vec2(q + blur)) / sz, 0.0).rgb;
+	return dot(a + b, vec3(0.1495, 0.2935, 0.057));
+}
+
+ivec2 point(int k, ivec2 lo, ivec2 tsz)
+{
+	const ivec2 g = ivec2(k % 16, k / 16);
+	return lo + (g * 2 + 1) * tsz / 32;
+}
+
+void level(ivec2 lo, ivec2 tsz, ivec2 centre, int step, int r, int blur, int stride, out ivec2 best, out float bestCost)
+{
+	const uint id = gl_LocalInvocationID.x;
+	for (uint k = id; k < 256u; k += 64u)
+		sp[k] = luma(frame0, point(int(k), lo, tsz), blur);
+	barrier();
+	const int nx = 2 * r + 1;
+	float mine = 1e30;
+	int mi = 0;
+	for (int c = int(id); c < nx * nx; c += 64) {
+		const ivec2 s = centre + step * ivec2(c % nx - r, c / nx - r);
+		float e = 0.0;
+		for (int k = 0; k < 256; k += stride)
+			e += abs(luma(frame1, point(k, lo, tsz) + s, blur) - sp[k]);
+		e *= 1.0 + 0.0005 * length(vec2(s - centre));
+		if (e < mine) { mine = e; mi = c; }
+	}
+	sad[id] = mine;
+	sidx[id] = mi;
+	barrier();
+	for (uint h = 32u; h > 0u; h >>= 1) {
+		if (id < h && sad[id + h] < sad[id]) { sad[id] = sad[id + h]; sidx[id] = sidx[id + h]; }
+		barrier();
+	}
+	best = centre + step * ivec2(sidx[0] % nx - r, sidx[0] / nx - r);
+	bestCost = sad[0] * float(stride);
+	barrier();
+}
+
+void main()
+{
+	const ivec2 size = textureSize(frame0, 0);
+	const int k = max(size.x / 960, 1);
+	const ivec2 tile = ivec2(gl_WorkGroupID.xy);
+	const ivec2 tsz = size / ivec2(16, 9);
+	const ivec2 lo = tile * tsz;
+	const ivec2 g = ivec2(texelFetch(globalState, ivec2(0), 0).xy);
+	ivec2 b;
+	float cost;
+	level(lo, tsz, g, 4 * k, 12, 2 * k, 2, b, cost);           // +-192 px around the global shift at 4K, 16 px steps
+	level(lo, tsz, b, k, 4, k / 2 > 0 ? k / 2 : 1, 1, b, cost); // 4 px steps
+	level(lo, tsz, b, 1, 2, 0, 1, b, cost);                    // 1 px steps
+	if (gl_LocalInvocationID.x == 0u) {
+		float z = 0.0;
+		for (int i = 0; i < 256; i++)
+			z += abs(luma(frame1, point(i, lo, tsz), 0) - sp[i]);
+		const float conf = z > 0.0 ? clamp(1.0 - cost / z, 0.0, 1.0) : 0.0;
+		imageStore(tileOut, tile, vec4(vec2(b), conf, 0.0));
+	}
+}

@@ -182,7 +182,7 @@ if [ "$gpucopy_have" != "$gpucopy_want" ]; then
   echo "FAIL: gpucopy_spv.h is stale (built from gpucopy.comp ${gpucopy_have:-unknown}, the tree has $gpucopy_want): run native/m3b3/gen_gpucopy_spv_h.sh" >&2
   exit 1
 fi
-mh_want=$(python3 -c "import hashlib,sys;print(hashlib.sha256(b''.join(open('$M3/mihawk/'+f,'rb').read() for f in ['pipe.h','nn_conv_ps5.comp','nn_prep_ns.comp','final_C.comp','rcas.comp','gm.comp','nn_downsample.comp.spv','nn_pool.comp.spv','nn_update.comp.spv'])).hexdigest()[:16])")
+mh_want=$(python3 -c "import hashlib,sys;print(hashlib.sha256(b''.join(open('$M3/mihawk/'+f,'rb').read() for f in ['pipe.h','nn_conv_ps5.comp','nn_prep_ns.comp','final_C.comp','rcas.comp','gm.comp','gmt.comp','nn_downsample.comp.spv','nn_pool.comp.spv','nn_update.comp.spv'])).hexdigest()[:16])")
 mh_have=$(sed -n 's/^#define MH_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/mihawk/mihawk_gen.h")
 if [ "$mh_have" != "$mh_want" ]; then
   echo "FAIL: mihawk/mihawk_gen.h is stale: run native/m3b3/mihawk/gen_mihawk_h.py" >&2

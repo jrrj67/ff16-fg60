@@ -42,7 +42,11 @@ _fi = next(i for i, p in enumerate(passes) if kernels[p[0]].startswith("final_")
 passes.insert(_fi, (len(kernels) - 1, 3, 1, 1, 1, "SSI", [-1, -2, GM_IMG, 0, 0, 0, 0, 0], [0] * 9))
 _k, _nb, _np, _gx, _gy, _ty, _img, _push = passes[_fi + 1]
 _img = list(_img); _img[6] = GM_IMG
-passes[_fi + 1] = (_k, 7, _np, _gx, _gy, _ty + "S", _img, _push)
+GMT_IMG = GM_IMG + 1
+kernels.append("gmt")
+passes.insert(_fi + 1, (len(kernels) - 1, 4, 1, 16, 9, "SSSI", [-1, -2, GM_IMG, GMT_IMG, 0, 0, 0, 0], [0] * 9))
+_img[7] = GMT_IMG
+passes[_fi + 2] = (_k, 8, _np, _gx, _gy, _ty + "SS", _img, _push)
 
 # ---- shaders
 def compile_glsl(name, edit=None):
@@ -76,6 +80,7 @@ spv = {
     "final": compile_glsl("final_C.comp"),
     "rcas": compile_glsl("rcas.comp"),
     "gm": compile_glsl("gm.comp"),
+    "gmt": compile_glsl("gmt.comp"),
 }
 SHADERS = list(spv)
 # per kernel name: shader, push bytes, spec constants (LPZ compile.sh)
@@ -93,6 +98,8 @@ def kernel_info(name):
         return f"conv{spec[5]}", 16, spec
     if name.startswith("final_"):
         return "final", 36, []
+    if name == "gmt":
+        return "gmt", 4, []
     if name == "gm":
         return "gm", 4, []
     if name == "rcas":
@@ -106,7 +113,7 @@ FMT = {71: "VK_FORMAT_R16G16B16A16_SFLOAT", 56: "VK_FORMAT_R8G8B8A8_UNORM"}
 max_img = max(i for p in passes for i in p[6][: p[1]] if i >= 0)
 
 src_hash = hashlib.sha256(b"".join((HERE / f).read_bytes() for f in
-                                   ["pipe.h", "nn_conv_ps5.comp", "nn_prep_ns.comp", "final_C.comp", "rcas.comp", "gm.comp",
+                                   ["pipe.h", "nn_conv_ps5.comp", "nn_prep_ns.comp", "final_C.comp", "rcas.comp", "gm.comp", "gmt.comp",
                                     "nn_downsample.comp.spv", "nn_pool.comp.spv", "nn_update.comp.spv"])).hexdigest()[:16]
 
 o = []
@@ -134,11 +141,11 @@ o.append("struct mh_image { uint32_t w, h, layers; VkFormat fmt; };")
 o.append(f"#define MH_NIMAGES {max_img + 1}")
 o.append("static const mh_image MH_IMAGES[MH_NIMAGES] = {")
 for i in range(max_img + 1):
-    off, w, h, layers, fmt, bpp = images[i] if i < GM_IMG else (0, 1, 1, 1, 71, 8)
+    off, w, h, layers, fmt, bpp = images[i] if i < GM_IMG else (0, 1, 1, 1, 71, 8) if i == GM_IMG else (0, 16, 9, 1, 71, 8)
     o.append(f"  {{{w}, {h}, {layers}, {FMT[fmt]}}},")
 o.append("};")
 o.append("/* binding refs: >= 0 an image above, -1 the previous frame, -2 the current frame, -3 the output, -10 the weights */")
-o.append("struct mh_pass { uint32_t kernel, nbind, npush, gx, gy; char type[8]; int32_t ref[8]; uint32_t push[9]; };")
+o.append("struct mh_pass { uint32_t kernel, nbind, npush, gx, gy; char type[12]; int32_t ref[8]; uint32_t push[9]; };")
 o.append(f"#define MH_NPASSES {len(passes)}")
 o.append("static const mh_pass MH_PASSES[MH_NPASSES] = {")
 for k, nbind, npush, gx, gy, types, img, push in passes:

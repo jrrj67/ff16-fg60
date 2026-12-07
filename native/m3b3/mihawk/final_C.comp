@@ -15,6 +15,7 @@ layout(binding = 3) uniform sampler2D maskState;
 layout(binding = 4, rgba8) uniform writeonly image2D outputImage;
 layout(binding = 5) uniform sampler2D motionState;   // pixel art: the displacement of each source pixel (nn_motion.comp)
 layout(binding = 6) uniform sampler2D globalState;   // FF16 v2.1: gm.comp's camera shift (x, y in pixels, confidence)
+layout(binding = 7) uniform sampler2D tileState;     // FF16 v2.1: gmt.comp's shift per tile (16x9)
 layout(push_constant) uniform Params {
 	ivec2 size;       // the frames' size
 	vec2 working;     // the working size, in pixels
@@ -146,23 +147,43 @@ void main()
 	const vec4 flow = params.crisp == 5 ? vec4(0.0) : textureLod(flowState, uv, 0.0) * params.scale;
 	const float m = params.crisp == 5 ? 0.5 : 1.0 / (1.0 + exp(-textureLod(maskState, uv, 0.0).x));
 	if (params.crisp == 10) {
-		// FF16 v2.1 (teste5): v2's blend, and the camera's global shift as a second candidate. A fast turn moves the
-		// picture further than the network's flow reaches; there the frames shifted by the turn agree where the
-		// network's warps do not, and the pixel is taken from the shifted frames.
-		const vec3 w0 = textureLod(frame0, uv + flow.xy / params.working, 0.0).rgb;
-		const vec3 w1 = textureLod(frame1, uv + flow.zw / params.working, 0.0).rgb;
+		// FF16 v2.1 (teste7): v2's blend, with two more candidates for a fast turn, which moves the picture further than
+		// the network's flow reaches: the camera's global shift, and the shift of this part of the picture (tiles,
+		// interpolated: parallax, rotation). Each candidate's error is how far its two warped frames disagree here and
+		// at two points beside it; the one with the least is taken, the network's when they are close.
+		const vec2 px = 1.0 / vec2(params.size);
+		const vec2 o1 = vec2(3.0, 2.0) * px;
+		const vec2 o2 = vec2(-2.0, 3.0) * px;
+		const vec2 f0 = flow.xy / params.working;
+		const vec2 f1 = flow.zw / params.working;
+		const vec3 w0 = textureLod(frame0, uv + f0, 0.0).rgb;
+		const vec3 w1 = textureLod(frame1, uv + f1, 0.0).rgb;
 		vec3 c = mix(w1, w0, m);
-		const vec4 g = texelFetch(globalState, ivec2(0), 0);
-		if (g.z > 0.25 && dot(g.xy, g.xy) >= 16.0) {
-			const vec2 s = g.xy / vec2(params.size);
-			const vec3 g0 = textureLod(frame0, uv - params.t * s, 0.0).rgb;
-			const vec3 g1 = textureLod(frame1, uv + (1.0 - params.t) * s, 0.0).rgb;
-			const vec3 dn = abs(w0 - w1);
-			const vec3 dg = abs(g0 - g1);
-			const float en = max(dn.r, max(dn.g, dn.b));
-			const float eg = max(dg.r, max(dg.g, dg.b));
-			const float use = smoothstep(0.0, 6.0 / 255.0, en - eg) * smoothstep(0.25, 0.45, g.z);
+		float best = 0.0;
+		{
+			const vec3 d0 = abs(w0 - w1);
+			const vec3 d1 = abs(textureLod(frame0, uv + o1 + f0, 0.0).rgb - textureLod(frame1, uv + o1 + f1, 0.0).rgb);
+			const vec3 d2 = abs(textureLod(frame0, uv + o2 + f0, 0.0).rgb - textureLod(frame1, uv + o2 + f1, 0.0).rgb);
+			best = (max(d0.r, max(d0.g, d0.b)) + max(d1.r, max(d1.g, d1.b)) + max(d2.r, max(d2.g, d2.b))) / 3.0;
+		}
+		const vec4 gg = texelFetch(globalState, ivec2(0), 0);
+		const vec4 gt = textureLod(tileState, uv, 0.0);
+		for (int ci = 0; ci < 2; ci++) {
+			const vec4 g = ci == 0 ? gg : gt;
+			if (g.z < 0.2 || dot(g.xy, g.xy) < 16.0)
+				continue;
+			const vec2 s = g.xy * px;
+			const vec2 a0 = -params.t * s;
+			const vec2 a1 = (1.0 - params.t) * s;
+			const vec3 g0 = textureLod(frame0, uv + a0, 0.0).rgb;
+			const vec3 g1 = textureLod(frame1, uv + a1, 0.0).rgb;
+			const vec3 d0 = abs(g0 - g1);
+			const vec3 d1 = abs(textureLod(frame0, uv + o1 + a0, 0.0).rgb - textureLod(frame1, uv + o1 + a1, 0.0).rgb);
+			const vec3 d2 = abs(textureLod(frame0, uv + o2 + a0, 0.0).rgb - textureLod(frame1, uv + o2 + a1, 0.0).rgb);
+			const float e = (max(d0.r, max(d0.g, d0.b)) + max(d1.r, max(d1.g, d1.b)) + max(d2.r, max(d2.g, d2.b))) / 3.0;
+			const float use = smoothstep(0.0, 4.0 / 255.0, best - e) * smoothstep(0.2, 0.35, g.z);
 			c = mix(c, mix(g0, g1, params.t), use);
+			best = mix(best, e, use);
 		}
 		imageStore(outputImage, p, vec4(mix(still, c, motion), 1.0));
 		return;
