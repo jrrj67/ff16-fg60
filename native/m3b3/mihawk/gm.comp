@@ -1,0 +1,84 @@
+#version 450
+// FF16 v2.1: the camera's global motion between the previous and the current frame, for final_C's fallback on fast turns
+// (the network's flow is 256x144 and does not reach a turn's shift). One workgroup: a coarse-to-fine search of whole-pixel
+// shifts S minimising the difference of cur(x + S) and prev(x) over a grid of points. Writes (S.x, S.y, confidence, 0).
+// SPDX-License-Identifier: GPL-3.0-or-later
+layout(local_size_x = 256) in;
+layout(binding = 0) uniform sampler2D frame0;   // previous
+layout(binding = 1) uniform sampler2D frame1;   // current
+layout(binding = 2, rgba16f) uniform writeonly image2D gmOut;
+layout(push_constant) uniform Params { int unused; } params;
+
+shared float sp[512];
+shared float sad[256];
+shared int sidx[256];
+const ivec2 GRID = ivec2(32, 16);
+
+float luma(sampler2D t, ivec2 q, int blur)
+{
+	const ivec2 hi = textureSize(t, 0) - 1;
+	if (blur == 0)
+		return dot(texelFetch(t, clamp(q, ivec2(0), hi), 0).rgb, vec3(0.299, 0.587, 0.114));
+	// (two taps on a diagonal, bilinear between texels: a cheap blur for the coarse level)
+	const vec2 sz = vec2(hi + 1);
+	const vec3 a = textureLod(t, (vec2(q - blur) + 1.0) / sz, 0.0).rgb;
+	const vec3 b = textureLod(t, (vec2(q + blur)) / sz, 0.0).rgb;
+	return dot(a + b, vec3(0.1495, 0.2935, 0.057));
+}
+
+ivec2 point(int k, ivec2 size)
+{
+	const ivec2 g = ivec2(k % GRID.x, k / GRID.x);
+	const ivec2 lo = size / 6;
+	return lo + (g * (size - 2 * lo)) / (GRID - 1);
+}
+
+// one level: candidates c = centre + step * (i - r .. i + r); returns the best and the zero shift's cost
+void level(ivec2 size, ivec2 centre, int step, ivec2 r, int blur, int stride, out ivec2 best, out float bestCost)
+{
+	const uint id = gl_LocalInvocationID.x;
+	for (uint k = id; k < 512u; k += 256u)
+		sp[k] = luma(frame0, point(int(k), size), blur);
+	barrier();
+	const int nx = 2 * r.x + 1;
+	const int n = nx * (2 * r.y + 1);
+	float mine = 1e30;
+	int mi = 0;
+	for (int c = int(id); c < n; c += 256) {
+		const ivec2 s = centre + step * ivec2(c % nx - r.x, c / nx - r.y);
+		float e = 0.0;
+		for (int k = 0; k < 512; k += stride)
+			e += abs(luma(frame1, point(k, size) + s, blur) - sp[k]);
+		e *= 1.0 + 0.0005 * length(vec2(s));   // ties go to the smaller shift
+		if (e < mine) { mine = e; mi = c; }
+	}
+	sad[id] = mine;
+	sidx[id] = mi;
+	barrier();
+	for (uint h = 128u; h > 0u; h >>= 1) {
+		if (id < h && sad[id + h] < sad[id]) { sad[id] = sad[id + h]; sidx[id] = sidx[id + h]; }
+		barrier();
+	}
+	best = centre + step * ivec2(sidx[0] % nx - r.x, sidx[0] / nx - r.y);
+	bestCost = sad[0];
+	barrier();
+}
+
+void main()
+{
+	const ivec2 size = textureSize(frame0, 0);
+	const int k = max(size.x / 960, 1);    // 4 at 4K
+	ivec2 b;
+	float cost;
+	level(size, ivec2(0), 12 * k, ivec2(16, 7), 4 * k, 2, b, cost);   // +-768 x +-336 at 4K, 48 px steps, blurred, 256 points
+	level(size, b, 3 * k, ivec2(4, 4), k, 1, b, cost);              // 12 px steps
+	level(size, b, k / 2 > 0 ? k / 2 : 1, ivec2(3, 3), 0, 1, b, cost);   // 2 px steps
+	// the zero shift's cost at full detail, for the confidence
+	float z = 0.0;
+	if (gl_LocalInvocationID.x == 0u) {
+		for (int i = 0; i < 512; i++)
+			z += abs(luma(frame1, point(i, size), 0) - sp[i]);
+		const float conf = z > 0.0 ? clamp(1.0 - cost / z, 0.0, 1.0) : 0.0;
+		imageStore(gmOut, ivec2(0), vec4(vec2(b), conf, cost / 512.0));
+	}
+}

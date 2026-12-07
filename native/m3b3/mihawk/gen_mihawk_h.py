@@ -35,6 +35,15 @@ for line in pass_block.strip().splitlines():
         continue
     passes.append((k, nbind, npush, gx, gy, types, img, push))
 
+# ---- FF16 v2.1: global camera motion (gm.comp) before final_C, its 1x1 result bound to final_C's binding 6
+GM_IMG = max(i for p in passes for i in p[6][: p[1]] if i >= 0) + 1
+kernels.append("gm")
+_fi = next(i for i, p in enumerate(passes) if kernels[p[0]].startswith("final_"))
+passes.insert(_fi, (len(kernels) - 1, 3, 1, 1, 1, "SSI", [-1, -2, GM_IMG, 0, 0, 0, 0, 0], [0] * 9))
+_k, _nb, _np, _gx, _gy, _ty, _img, _push = passes[_fi + 1]
+_img = list(_img); _img[6] = GM_IMG
+passes[_fi + 1] = (_k, 7, _np, _gx, _gy, _ty + "S", _img, _push)
+
 # ---- shaders
 def compile_glsl(name, edit=None):
     with tempfile.TemporaryDirectory() as d:
@@ -66,6 +75,7 @@ spv = {
     "conv4": conv_lz(4),
     "final": compile_glsl("final_C.comp"),
     "rcas": compile_glsl("rcas.comp"),
+    "gm": compile_glsl("gm.comp"),
 }
 SHADERS = list(spv)
 # per kernel name: shader, push bytes, spec constants (LPZ compile.sh)
@@ -83,6 +93,8 @@ def kernel_info(name):
         return f"conv{spec[5]}", 16, spec
     if name.startswith("final_"):
         return "final", 36, []
+    if name == "gm":
+        return "gm", 4, []
     if name == "rcas":
         return "rcas", 4, []
     raise SystemExit("unknown kernel " + name)
@@ -94,7 +106,7 @@ FMT = {71: "VK_FORMAT_R16G16B16A16_SFLOAT", 56: "VK_FORMAT_R8G8B8A8_UNORM"}
 max_img = max(i for p in passes for i in p[6][: p[1]] if i >= 0)
 
 src_hash = hashlib.sha256(b"".join((HERE / f).read_bytes() for f in
-                                   ["pipe.h", "nn_conv_ps5.comp", "nn_prep_ns.comp", "final_C.comp", "rcas.comp",
+                                   ["pipe.h", "nn_conv_ps5.comp", "nn_prep_ns.comp", "final_C.comp", "rcas.comp", "gm.comp",
                                     "nn_downsample.comp.spv", "nn_pool.comp.spv", "nn_update.comp.spv"])).hexdigest()[:16]
 
 o = []
@@ -121,7 +133,8 @@ o.append("};")
 o.append("struct mh_image { uint32_t w, h, layers; VkFormat fmt; };")
 o.append(f"#define MH_NIMAGES {max_img + 1}")
 o.append("static const mh_image MH_IMAGES[MH_NIMAGES] = {")
-for off, w, h, layers, fmt, bpp in images[: max_img + 1]:
+for i in range(max_img + 1):
+    off, w, h, layers, fmt, bpp = images[i] if i < GM_IMG else (0, 1, 1, 1, 71, 8)
     o.append(f"  {{{w}, {h}, {layers}, {FMT[fmt]}}},")
 o.append("};")
 o.append("/* binding refs: >= 0 an image above, -1 the previous frame, -2 the current frame, -3 the output, -10 the weights */")

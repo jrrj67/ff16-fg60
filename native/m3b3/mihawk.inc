@@ -398,8 +398,7 @@ static bool mh_record(VkCommandBuffer cmd)
             g_mh_turn_hist[metric >= 64 ? 15 : metric / 4]++;
             if (metric > g_mh_turn_max)
                 g_mh_turn_max = metric;
-            if (metric >= tp_thr)
-                tp_left = 4;
+            /* teste5: measured and logged only, no pause (60 fps always) */
         }
         if (tp_left > 0)
         {
@@ -427,7 +426,7 @@ static bool mh_record(VkCommandBuffer cmd)
         if ((classic || nopick) && strcmp(kd.name, "final_C") == 0)
             push[6] = classic ? 7 : 8;
         else if (strcmp(kd.name, "final_C") == 0)
-            push[6] = 7; /* teste4: v2's blend (the one-frame pick of teste2/3 looked worse) */
+            push[6] = 10; /* teste5: v2's blend + the camera's global shift where the network's warps disagree */
         vkCmdPushConstants(cmd, g_mh_pl[ps.kernel], VK_SHADER_STAGE_COMPUTE_BIT, 0, kd.push_bytes, push);
         vkCmdDispatch(cmd, ps.gx, ps.gy, 1);
         mh_barrier(cmd);
@@ -440,9 +439,9 @@ static void mh_counters_append(void)
 {
     flog("/data/ps5-fg/logs/ps5-lsfg-run.txt", "mihawk: %s | frames %llu generated %llu | final %s\n",
          g_mh_ready ? "ready" : "NOT READY", (unsigned long long)g_mh_count, (unsigned long long)g_mh_made,
-         g_mh_classic ? "v2 (mh-classic)" : g_mh_nopick ? "text only (mh-nopick)" : "v2 blend + turn pause (v2.1 teste4)");
+         g_mh_classic ? "v2 (mh-classic)" : g_mh_nopick ? "text only (mh-nopick)" : "v2 blend + global camera shift (v2.1 teste5)");
     flog("/data/ps5-fg/logs/ps5-lsfg-run.txt",
-         "turn pause: threshold %u, %llu frames paused, max change %u | change histogram (4-level bins, last 64+): "
+         "turn metric (no pause): threshold %u, %llu frames paused, max change %u | change histogram (4-level bins, last 64+): "
          "%llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu\n",
          g_mh_turn_thr, (unsigned long long)g_mh_turn_skips, g_mh_turn_max,
          (unsigned long long)g_mh_turn_hist[0], (unsigned long long)g_mh_turn_hist[1], (unsigned long long)g_mh_turn_hist[2],

@@ -14,6 +14,7 @@ layout(binding = 2) uniform sampler2D flowState;
 layout(binding = 3) uniform sampler2D maskState;
 layout(binding = 4, rgba8) uniform writeonly image2D outputImage;
 layout(binding = 5) uniform sampler2D motionState;   // pixel art: the displacement of each source pixel (nn_motion.comp)
+layout(binding = 6) uniform sampler2D globalState;   // FF16 v2.1: gm.comp's camera shift (x, y in pixels, confidence)
 layout(push_constant) uniform Params {
 	ivec2 size;       // the frames' size
 	vec2 working;     // the working size, in pixels
@@ -91,7 +92,7 @@ void main()
 	// moved by more than a few pixels. Where it is and the neighbourhood has strong structure (a standard deviation of 8 to
 	// 20 levels: text, a HUD's edges; a natural texture has less, and a slow move of it correlates too), the blend is exact
 	// and the network's warp (the background's flow carried onto the text, which doubles it) is not wanted.
-	if (motion > 0.0 && (params.crisp == 0 || params.crisp == 7 || params.crisp == 8 || params.crisp == 9)) {
+	if (motion > 0.0 && (params.crisp == 0 || params.crisp == 7 || params.crisp == 10 || params.crisp == 8 || params.crisp == 9)) {
 		float la[9];
 		float lc[9];
 		float ma = 0.0;
@@ -137,13 +138,35 @@ void main()
 		motion *= smoothstep(1.0 / 255.0, 3.0 / 255.0, local);
 	}
 	const vec3 still = mix(textureLod(frame0, uv, 0.0).rgb, textureLod(frame1, uv, 0.0).rgb, params.t);
-	if ((params.crisp == 0 || params.crisp == 7 || params.crisp == 8 || params.crisp == 9) && motion <= 0.0) {
+	if ((params.crisp == 0 || params.crisp == 7 || params.crisp == 8 || params.crisp == 9 || params.crisp == 10) && motion <= 0.0) {
 		imageStore(outputImage, p, vec4(still, 1.0));
 		return;
 	}
 	// (crisp 5: the motion pass alone, with no network: no flow, and no preference for either frame)
 	const vec4 flow = params.crisp == 5 ? vec4(0.0) : textureLod(flowState, uv, 0.0) * params.scale;
 	const float m = params.crisp == 5 ? 0.5 : 1.0 / (1.0 + exp(-textureLod(maskState, uv, 0.0).x));
+	if (params.crisp == 10) {
+		// FF16 v2.1 (teste5): v2's blend, and the camera's global shift as a second candidate. A fast turn moves the
+		// picture further than the network's flow reaches; there the frames shifted by the turn agree where the
+		// network's warps do not, and the pixel is taken from the shifted frames.
+		const vec3 w0 = textureLod(frame0, uv + flow.xy / params.working, 0.0).rgb;
+		const vec3 w1 = textureLod(frame1, uv + flow.zw / params.working, 0.0).rgb;
+		vec3 c = mix(w1, w0, m);
+		const vec4 g = texelFetch(globalState, ivec2(0), 0);
+		if (g.z > 0.25 && dot(g.xy, g.xy) >= 16.0) {
+			const vec2 s = g.xy / vec2(params.size);
+			const vec3 g0 = textureLod(frame0, uv - params.t * s, 0.0).rgb;
+			const vec3 g1 = textureLod(frame1, uv + (1.0 - params.t) * s, 0.0).rgb;
+			const vec3 dn = abs(w0 - w1);
+			const vec3 dg = abs(g0 - g1);
+			const float en = max(dn.r, max(dn.g, dn.b));
+			const float eg = max(dg.r, max(dg.g, dg.b));
+			const float use = smoothstep(0.0, 6.0 / 255.0, en - eg) * smoothstep(0.25, 0.45, g.z);
+			c = mix(c, mix(g0, g1, params.t), use);
+		}
+		imageStore(outputImage, p, vec4(mix(still, c, motion), 1.0));
+		return;
+	}
 	if (params.crisp == 0 || params.crisp == 7 || params.crisp == 8 || params.crisp == 9) {
 		const vec3 w0 = textureLod(frame0, uv + flow.xy / params.working, 0.0).rgb;
 		const vec3 w1 = textureLod(frame1, uv + flow.zw / params.working, 0.0).rgb;
